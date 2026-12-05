@@ -27,9 +27,13 @@ jobs:
         working-directory: desktop
         run: npx electron-builder --win portable
 
-      - name: ساخت deb و AppImage اوبونتو
+      - name: ساخت AppImage اوبونتو
         working-directory: desktop
-        run: npx electron-builder --linux
+        run: npx electron-builder --linux AppImage 2>&1 | tee /tmp/desktop-appimage.log
+
+      - name: ساخت deb اوبونتو
+        working-directory: desktop
+        run: npx electron-builder --linux deb 2>&1 | tee /tmp/desktop-deb.log
 
       - name: گزارش خطا (در صورت شکست)
         if: failure()
@@ -40,7 +44,13 @@ jobs:
             echo "## خطای بیلد اپ دسکتاپ — run ${{ github.run_id }}"
             echo ""
             echo '```'
-            tail -c 25000 /tmp/apk-build.log 2>/dev/null || true
+            echo "=== AppImage log ==="
+            tail -c 12000 /tmp/desktop-appimage.log 2>/dev/null || echo "(لاگ پیدا نشد)"
+            echo ""
+            echo "=== deb log ==="
+            tail -c 12000 /tmp/desktop-deb.log 2>/dev/null || echo "(لاگ پیدا نشد)"
+            echo ""
+            echo "=== dist ==="
             ls -la dist/ 2>/dev/null || true
             echo '```'
           } > /tmp/desktop-err.md
