@@ -45,10 +45,11 @@ cordova build android --no-telemetry
 
 APK_SRC="platforms/android/app/build/outputs/apk/debug/app-debug.apk"
 test -f "$APK_SRC"
+APK_ABS="$PWD/$APK_SRC"
 
 cd - >/dev/null
 mkdir -p dist
-cp "$APK_SRC" "dist/project-manager-v$VERSION-android.apk"
+cp "$APK_ABS" "dist/project-manager-v$VERSION-android.apk"
 
 # اعتبارسنجی ساده
 python3 - "$APK_SRC" <<'PY'
