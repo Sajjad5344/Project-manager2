@@ -4,8 +4,9 @@
   "version": "1.2.0",
   "description": "مدیریت پروژه تیمی — اپ دسکتاپ (هم‌گام‌سازی زنده روی شبکه داخلی)",
   "main": "main.js",
-  "author": "Sajjad",
+  "author": "Sajjad <sajjad@example.com>",
   "license": "MIT",
+  "homepage": "https://github.com/Sajjad5344/Project-manager2",
   "scripts": {
     "start": "electron .",
     "build": "electron-builder",
@@ -43,6 +44,10 @@
       ],
       "category": "Office",
       "icon": "icon.png",
+      "maintainer": "Sajjad",
+      "vendor": "Sajjad",
+      "synopsis": "مدیریت پروژه تیمی — اپ دسکتاپ",
+      "description": "مدیریت پروژه تیمی با هم‌گام‌سازی زنده روی شبکه داخلی، بدون مرورگر و بدون وارد کردن IP",
       "artifactName": "Project-Manager-${version}-${arch}.${ext}"
     }
   }
