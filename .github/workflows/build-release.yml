@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   windows-exe:
@@ -87,6 +88,22 @@ jobs:
           chmod +x scripts/build-apk.sh
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
           ./scripts/build-apk.sh
+
+      - name: گزارش خطا (در صورت شکست)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "## خطای بیلد APK — run ${{ github.run_id }}"
+            echo ""
+            echo '```'
+            tail -c 25000 /tmp/apk-build.log 2>/dev/null || echo "(لاگی پیدا نشد)"
+            echo '```'
+          } > /tmp/apk-err.md
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "خطای بیلد APK — run ${{ github.run_id }}" \
+            --body-file /tmp/apk-err.md || true
 
       - uses: actions/upload-artifact@v4
         with:

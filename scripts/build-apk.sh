@@ -5,11 +5,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# کل خروجی برای اشکال‌زدایی ذخیره می‌شود
+exec > >(tee /tmp/apk-build.log) 2>&1
+
 VERSION=$(node -p "require('./package.json').version")
 WORK=$(mktemp -d)
 
 echo "→ نصب Cordova CLI…"
-npm install -g cordova@12 --silent
+npm install -g cordova@12 --no-fund --no-audit --silent
 
 echo "→ ساخت پروژه Cordova…"
 cordova telemetry off || true
@@ -23,9 +26,9 @@ cp apk/config.xml "$WORK/app/config.xml"
 mkdir -p "$WORK/app/res"
 cp public/icons/icon-512.png "$WORK/app/res/icon.png"
 
-echo "→ افزودن پلتفرم اندروید…"
+echo "→ افزودن پلتفرم اندروید (android@13 — سازگار با JDK 17)…"
 cd "$WORK/app"
-cordova platform add android --no-telemetry
+cordova platform add android@13 --no-telemetry
 
 # اجازه ترافیک HTTP شبکه داخلی (Cleartext)
 MANIFEST="platforms/android/app/src/main/AndroidManifest.xml"
@@ -33,6 +36,9 @@ if ! grep -q usesCleartextTraffic "$MANIFEST"; then
   sed -i 's|<application |<application android:usesCleartextTraffic="true" |' "$MANIFEST"
 fi
 grep -q usesCleartextTraffic "$MANIFEST"
+
+echo "→ بررسی پیش‌نیازها…"
+cordova requirements android || true
 
 echo "→ بیلد APK (debug — قابل نصب روی هر گوشی)…"
 cordova build android --no-telemetry
