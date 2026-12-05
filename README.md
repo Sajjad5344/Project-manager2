@@ -36,16 +36,16 @@
 
 ## ⬇️ دانلود نسخه آماده
 
-### فایل‌های نصبی بومی — نسخه ۱.۲.۰ (پیشنهادی)
+### فایل‌های نصبی بومی — نسخه ۱.۳.۰ (پیشنهادی)
 
 همه در بخش [**Releases**](https://github.com/Sajjad5344/Project-manager2/releases/latest).
 
 | پلتفرم | فایل | روش نصب |
 |---|---|---|
-| 🪟 ویندوز | `project-manager-v1.2.0-windows.exe` | **دوبل‌کلیک** — اپ گرافیکی کامل، خودکفا؛ چیزی نصب نمی‌کنید |
-| 🐧 اوبونتو/دبیان | `project-manager_1.2.0_amd64.deb` | `sudo apt install ./project-manager_1.2.0_amd64.deb` |
-| 🐧 لینوکس | `Project-Manager-1.2.0-x86_64.AppImage` | `chmod +x` و اجرا — خودکفا |
-| 📱 اندروید | `project-manager-v1.2.0-android.apk` | نصب روی گوشی |
+| 🪟 ویندوز | `project-manager-v1.3.0-windows.exe` | **دوبل‌کلیک** — اپ گرافیکی کامل، خودکفا؛ چیزی نصب نمی‌کنید |
+| 🐧 اوبونتو/دبیان | `project-manager_1.3.0_amd64.deb` | `sudo apt install ./project-manager_1.3.0_amd64.deb` |
+| 🐧 لینوکس | `Project-Manager-1.3.0-x86_64.AppImage` | `chmod +x` و اجرا — خودکفا |
+| 📱 اندروید | `project-manager-v1.3.0-android.apk` | نصب روی گوشی |
 
 > راهنمای نصب هر فایل داخل [صفحه Releases](https://github.com/Sajjad5344/Project-manager2/releases/latest) آمده است. توجه: exe ویندوز امضای دیجیتال ندارد؛ اگر پیام محافظت ویندوز دیدید «More info → Run anyway» بزنید.
 
@@ -75,7 +75,7 @@
 
 ### 🪟 ویندوز
 
-۱. فایل `project-manager-v1.2.0-windows.exe` را دوبار کلیک کن.
+۱. فایل `project-manager-v1.3.0-windows.exe` را دوبار کلیک کن.
 ۲. اگر اولین کسی‌ای که اپ را باز می‌کنی هستی، همین است — اپ سرور می‌شود.
 ۳. بقیه هم اپ را باز می‌کنند و خودکار وصل می‌شوند.
 
@@ -85,11 +85,11 @@
 
 ```bash
 # نصب از بسته deb
-sudo apt install ./project-manager_1.2.0_amd64.deb
+sudo apt install ./project-manager_1.3.0_amd64.deb
 
 # یا با AppImage
-chmod +x Project-Manager-1.2.0-x86_64.AppImage
-./Project-Manager-1.2.0-x86_64.AppImage
+chmod +x Project-Manager-1.3.0-x86_64.AppImage
+./Project-Manager-1.3.0-x86_64.AppImage
 ```
 
 apk را روی گوشی نصب کن و باز کن — سرور را خودکار پیدا می‌کند.
