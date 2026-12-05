@@ -17,6 +17,86 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const dgram = require('dgram');
+
+/* ---------------- کشف خودکار روی شبکه (UDP broadcast) ---------------- */
+
+// این سرور هر ۲ ثانیه یک پکیج UDP broadcast می‌فرستد تا دستگاه‌های هم‌شبکه
+// (نسخه دسکتاپ Electron و اپلیکیشن گوشی) بتوانند آن را خودکار پیدا کنند و
+// نیازی به وارد کردن IP نداشته باشند.
+// فرمت دقیقاً با پلاگرین کشف گوشی (@webnativellc/cordova-plugin-ionic-discover)
+// سازگار است: prefix «ION_DP» + JSON با فیلد nspace=«devapp».
+
+const DISCOVERY_PORT = 41234;
+const DISCOVERY_PREFIX = 'ION_DP';
+const DISCOVERY_NS = 'devapp';
+const DISCOVERY_NAME = 'project-manager';
+
+function ipToLong(ip) {
+  const p = String(ip).split('.').map(Number);
+  if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return ((p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]) >>> 0;
+}
+function longToIp(n) {
+  return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
+}
+// محاسبه broadcast آدرس از netmask (همรูป «۲۵۵.۲۵۵.۲۵۵.۰» و هم «/۲۴»)
+function broadcastFor(ip, netmask) {
+  const ipLong = ipToLong(ip);
+  if (ipLong == null) return null;
+  let maskLong;
+  if (typeof netmask === 'string' && netmask.startsWith('/')) {
+    const bits = Number(netmask.slice(1));
+    if (!Number.isInteger(bits) || bits < 0 || bits > 32) return null;
+    maskLong = bits === 0 ? 0 : (((1 << bits) - 1) << (32 - bits)) >>> 0;
+  } else {
+    maskLong = ipToLong(netmask);
+  }
+  if (maskLong == null) return null;
+  return longToIp((ipLong & maskLong) | (~maskLong & 0xffffffff));
+}
+
+let discoverySocket = null;
+function startDiscovery() {
+  try {
+    const sock = dgram.createSocket('udp4');
+    const send = () => {
+      try {
+        const nets = os.networkInterfaces();
+        const seen = new Set();
+        for (const list of Object.values(nets)) {
+          for (const ni of list || []) {
+            if (ni.family !== 'IPv4' || ni.internal) continue;
+            const bcast = broadcastFor(ni.address, ni.netmask);
+            if (!bcast || seen.has(bcast)) continue;
+            seen.add(bcast);
+            const msg = Buffer.from(
+              DISCOVERY_PREFIX + JSON.stringify({
+                t: Date.now(),
+                id: 'pm-' + uid().slice(0, 8),
+                nspace: DISCOVERY_NS,
+                name: DISCOVERY_NAME,
+                host: os.hostname(),
+                ip: ni.address,
+                port: PORT,
+                path: '/',
+                secure: false,
+              })
+            );
+            sock.send(msg, 0, msg.length, DISCOVERY_PORT, bcast, () => {});
+          }
+        }
+      } catch (_) { /* بی‌اهمیت */ }
+    };
+    sock.on('error', () => { try { sock.close(); } catch (_) { /* بی‌اهمیت */ } });
+    sock.bind(() => {
+      try { sock.setBroadcast(true); } catch (_) { /* برخی محیط‌ها اجازه نمی‌دهند */ }
+      send();
+      setInterval(send, 2000).unref();
+      discoverySocket = sock;
+    });
+  } catch (_) { /* discovery مهم نیست؛ سرور بدون آن هم کار می‌کند */ }
+}
 
 /* ---------------- تنظیمات ---------------- */
 
@@ -24,7 +104,9 @@ const crypto = require('crypto');
 // (مثل project-manager.exe)، فایل‌های رابط کاربری از داخل خود فایل اجرایی خوانده می‌شوند
 // و داده‌ها کنار همان فایل ذخیره می‌شود.
 let SEA = null;
-let ROOT = __dirname;
+// PM_ROOT: وقتی سرور از داخل اپ دسکتاپ (Electron) اجرا می‌شود، مسیر ریشه
+// (جایی که public/ در آن است) از این متغیر محیطی می‌آید.
+let ROOT = process.env.PM_ROOT || __dirname;
 try {
   const sea = require('node:sea');
   if (sea.isSea()) {
@@ -41,7 +123,22 @@ function argVal(name) {
 }
 
 const PORT = Number(process.env.PORT || argVal('port') || 8787);
-const DATA_FILE = path.resolve(process.env.PM_DATA || argVal('data') || path.join(ROOT, 'data.json'));
+
+// مسیر ذخیره داده‌ها:
+//   - اگر PM_DATA یا --data داده شد: همان مسیر
+//   - در حالت SEA (تک‌فایل exe): کنار خود فایل اجرایی ( قابل نوشتن توسط کاربر است)
+//   - در بقیه موارد (deb/AppImage/کد): پوشه داده‌های کاربر
+//     (Linux: ~/.local/share/project-manager/data.json — /opt روت است و نوشتن در آن
+//      برای کاربر عادی ممکن نیست، پس جابه‌جا می‌شود)
+function defaultDataFile() {
+  if (SEA) return path.join(ROOT, 'data.json');
+  if (process.platform === 'win32') {
+    return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'project-manager', 'data.json');
+  }
+  const xdg = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
+  return path.join(xdg, 'project-manager', 'data.json');
+}
+const DATA_FILE = path.resolve(process.env.PM_DATA || argVal('data') || defaultDataFile());
 
 /* ---------------- ابزارها ---------------- */
 
@@ -164,6 +261,18 @@ function sanitizeState(raw) {
 let state = loadState();
 
 function loadState() {
+  // می‌گذاری داده‌های قدیمی: اگر فایل جدید exist نباشد و data.json قدیمی
+  // کنار خود سرور (مسیر نسبی قبلی) باشد، آن را به مسیر جدید کپی می‌کنیم.
+  try {
+    if (!fs.existsSync(DATA_FILE)) {
+      const legacy = path.join(ROOT, 'data.json');
+      if (fs.existsSync(legacy) && legacy !== DATA_FILE) {
+        fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+        fs.copyFileSync(legacy, DATA_FILE);
+        console.log('→ داده‌های قدیمی از ' + legacy + ' به ' + DATA_FILE + ' جابه‌جا شد.');
+      }
+    }
+  } catch (_) { /* بی‌اهمیت */ }
   try {
     const raw = fs.readFileSync(DATA_FILE, 'utf8');
     const s = sanitizeState(JSON.parse(raw));
@@ -782,53 +891,68 @@ function handleHttp(req, res) {
 
 /* ---------------- شروع ---------------- */
 
-const server = http.createServer((req, res) => {
-  try { handleHttp(req, res); } catch (e) {
-    try { json(res, { error: 'خطای داخلی سرور' }, 500); } catch (_) { /* بی‌اهمیت */ }
-  }
-});
-server.on('upgrade', handleUpgrade);
-server.on('error', (e) => {
-  if (e && e.code === 'EADDRINUSE') {
-    console.error('❌ پورت ' + PORT + ' اشغال است. برنامه دیگری روی همین پورت اجراست.');
-    console.error('   می‌توانید پورت دیگر بدهید:  node server.js --port 9000');
-    process.exit(1);
-  }
-  throw e;
-});
-
-server.listen(PORT, '0.0.0.0', () => {
-  console.log('');
-  console.log('✅ سرور «مدیریت پروژه» اجرا شد');
-  console.log('');
-  console.log('   روی همین دستگاه:        http://localhost:' + PORT);
-  const ips = [];
-  const nets = os.networkInterfaces();
-  for (const list of Object.values(nets)) {
-    for (const ni of list || []) {
-      if (ni.family === 'IPv4' && !ni.internal) ips.push(ni.address);
+function startServer(onError) {
+  const server = http.createServer((req, res) => {
+    try { handleHttp(req, res); } catch (e) {
+      try { json(res, { error: 'خطای داخلی سرور' }, 500); } catch (_) { /* بی‌اهمیت */ }
     }
-  }
-  for (const ip of ips) {
-    console.log('   روی بقیه دستگاه‌ها:      http://' + ip + ':' + PORT);
-  }
-  if (!ips.length) console.log('   ⚠️ هیچ کارت شبکه‌ای پیدا نشد؛ بعد از اتصال به شبکه، برنامه را دوباره اجرا کنید.');
-  console.log('');
-  console.log('   همه دستگاه‌ها باید به همان شبکه / هات‌اسپات وصل باشند.');
-  console.log('   این پنجره را باز نگه دارید (بستنش = خاموش‌شدن سرور).');
-  console.log('   داده‌ها در فایل زیر ذخیره می‌شود:');
-  console.log('   ' + DATA_FILE);
-  console.log('');
-});
-
-// اگر IP بعد از اجرای سرور عوض شد (مثلا هات‌اسپات تازه وصل شده)، دوباره چاپ می‌کنیم
-setInterval(() => {
-  const ips = [];
-  const nets = os.networkInterfaces();
-  for (const list of Object.values(nets)) {
-    for (const ni of list || []) {
-      if (ni.family === 'IPv4' && !ni.internal) ips.push(ni.address);
+  });
+  server.on('upgrade', handleUpgrade);
+  server.on('error', (e) => {
+    if (e && e.code === 'EADDRINUSE') {
+      const msg = '❌ پورت ' + PORT + ' اشغال است. برنامه دیگری روی همین پورت اجراست.';
+      if (onError) { onError(new Error(msg)); return; }
+      console.error(msg);
+      console.error('   می‌توانید پورت دیگر بدهید:  node server.js --port 9000');
+      process.exit(1);
     }
-  }
-  console.log('[شبکه] آدرس‌های فعال: ' + (ips.length ? ips.map((ip) => 'http://' + ip + ':' + PORT).join('  |  ') : '—'));
-}, 60000).unref();
+    throw e;
+  });
+
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log('');
+    console.log('✅ سرور «مدیریت پروژه» اجرا شد');
+    startDiscovery();
+    console.log('');
+    console.log('   روی همین دستگاه:        http://localhost:' + PORT);
+    const ips = [];
+    const nets = os.networkInterfaces();
+    for (const list of Object.values(nets)) {
+      for (const ni of list || []) {
+        if (ni.family === 'IPv4' && !ni.internal) ips.push(ni.address);
+      }
+    }
+    for (const ip of ips) {
+      console.log('   روی بقیه دستگاه‌ها:      http://' + ip + ':' + PORT);
+    }
+    if (!ips.length) console.log('   ⚠️ هیچ کارت شبکه‌ای پیدا نشد؛ بعد از اتصال به شبکه، برنامه را دوباره اجرا کنید.');
+    console.log('');
+    console.log('   همه دستگاه‌ها باید به همان شبکه / هات‌اسپات وصل باشند.');
+    console.log('   این پنجره را باز نگه دارید (بستنش = خاموش‌شدن سرور).');
+    console.log('   داده‌ها در فایل زیر ذخیره می‌شود:');
+    console.log('   ' + DATA_FILE);
+    console.log('');
+  });
+
+  // اگر IP بعد از اجرای سرور عوض شد (مثلا هات‌اسپات تازه وصل شده)، دوباره چاپ می‌کنیم
+  setInterval(() => {
+    const ips = [];
+    const nets = os.networkInterfaces();
+    for (const list of Object.values(nets)) {
+      for (const ni of list || []) {
+        if (ni.family === 'IPv4' && !ni.internal) ips.push(ni.address);
+      }
+    }
+    console.log('[شبکه] آدرس‌های فعال: ' + (ips.length ? ips.map((ip) => 'http://' + ip + ':' + PORT).join('  |  ') : '—'));
+  }, 60000).unref();
+
+  return server;
+}
+
+// وقتی به‌صورت مستقل اجرا شد (node server.js) خودکار شروع می‌شود؛
+// وقتی از داخل اپ دسکتاپ (Electron) require شد، فقط تابع startServer برمی‌گردد.
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = { startServer };

@@ -10,56 +10,8 @@ permissions:
   issues: write
 
 jobs:
-  windows-exe:
-    name: ویندوز (exe تک‌فایل)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: ساخت exe تک‌فایل با Node SEA
-        shell: pwsh
-        run: |
-          node --experimental-sea-config sea-config.json
-          $node = (Get-Command node).Source
-          Copy-Item $node project-manager.exe
-          npx --yes postject project-manager.exe NODE_SEA_BLOB sea-prep.blob --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2
-
-      - name: تست صحت exe
-        shell: pwsh
-        run: |
-          $v = (node -p "require('./package.json').version").Trim()
-          $data = Join-Path $env:RUNNER_TEMP 'pm-data.json'
-          $p = Start-Process -FilePath .\project-manager.exe -ArgumentList '--port','8899','--data',$data -PassThru -WindowStyle Hidden
-          $ok = $false
-          foreach ($i in 1..10) {
-            Start-Sleep -Seconds 1
-            try {
-              $h = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8899/api/health
-              if ($h.StatusCode -eq 200) { $ok = $true; break }
-            } catch { }
-          }
-          if (-not $ok) { throw 'سرور exe بالا نیامد' }
-          $idx = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8899/
-          if (-not $idx.Content.Contains('مدیریت پروژه')) { throw 'محتوای index ناقص است' }
-          $css = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8899/styles.css
-          if ($css.StatusCode -ne 200) { throw 'css از داخل exe سرو نشد' }
-          $ico = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8899/icons/icon-192.png
-          if ($ico.StatusCode -ne 200) { throw 'آیکون از داخل exe سرو نشد' }
-          Stop-Process -Id $p.Id -Force
-          Move-Item project-manager.exe "project-manager-v$v-windows.exe"
-          Write-Host "exe OK: project-manager-v$v-windows.exe"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-exe
-          path: project-manager-v*-windows.exe
-          if-no-files-found: error
-
-  linux-packages:
-    name: اوبونتو (deb + AppImage) و اندروید (apk)
+  desktop-app:
+    name: ویندوز (exe) و اوبونتو (deb + AppImage)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -67,15 +19,52 @@ jobs:
         with:
           node-version: '22'
 
-      - name: ساخت بسته deb
-        run: |
-          chmod +x scripts/build-deb.sh
-          ./scripts/build-deb.sh
+      - name: نصب وابستگی‌های اپ دسکتاپ
+        working-directory: desktop
+        run: npm install --no-fund --no-audit
 
-      - name: ساخت AppImage
+      - name: ساخت exe ویندوز (portable)
+        working-directory: desktop
+        run: npx electron-builder --win portable
+
+      - name: ساخت deb و AppImage اوبونتو
+        working-directory: desktop
+        run: npx electron-builder --linux
+
+      - name: گزارش خطا (در صورت شکست)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          chmod +x scripts/build-appimage.sh
-          ./scripts/build-appimage.sh
+          {
+            echo "## خطای بیلد اپ دسکتاپ — run ${{ github.run_id }}"
+            echo ""
+            echo '```'
+            tail -c 25000 /tmp/apk-build.log 2>/dev/null || true
+            ls -la dist/ 2>/dev/null || true
+            echo '```'
+          } > /tmp/desktop-err.md
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "خطای بیلد اپ دسکتاپ — run ${{ github.run_id }}" \
+            --body-file /tmp/desktop-err.md || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-packages
+          path: |
+            dist/*.exe
+            dist/*.AppImage
+            dist/*.deb
+          if-no-files-found: error
+
+  android-apk:
+    name: اندروید (apk)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - name: آماده‌سازی Java 17 برای اندروید
         uses: actions/setup-java@v4
@@ -107,16 +96,13 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-android-packages
-          path: |
-            dist/*.deb
-            dist/*.AppImage
-            dist/*.apk
+          name: android-apk
+          path: dist/*.apk
           if-no-files-found: error
 
   release:
     name: انتشار در Releases
-    needs: [windows-exe, linux-packages]
+    needs: [desktop-app, android-apk]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

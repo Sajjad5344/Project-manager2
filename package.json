@@ -1,6 +1,6 @@
 {
   "name": "team-project-manager",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "برنامه مدیریت پروژه تیمی با هم‌گام‌سازی زنده روی شبکه داخلی — بدون هیچ وابستگی خارجی، فقط Node.js",
   "main": "server.js",
   "scripts": {

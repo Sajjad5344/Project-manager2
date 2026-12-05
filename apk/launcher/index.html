@@ -18,7 +18,7 @@
       -webkit-tap-highlight-color: transparent;
     }
     .card {
-      width: 100%; max-width: 380px;
+      width: 100%; max-width: 400px;
       background: rgba(255,255,255,.97);
       color: #1c2333;
       border-radius: 24px;
@@ -36,6 +36,22 @@
     .logo svg { width: 40px; height: 40px; }
     h1 { font-size: 19px; margin: 0 0 6px; }
     p.sub { font-size: 13px; color: #6a7590; margin: 0 0 18px; line-height: 1.9; }
+    .status {
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      font-size: 13.5px; font-weight: 700;
+      padding: 11px 14px; border-radius: 14px;
+      background: #eceefe; color: #4f46e5;
+      margin-bottom: 16px;
+    }
+    .status.ok { background: #e7f8ee; color: #15803d; }
+    .status.err { background: #fdecec; color: #dc2626; }
+    .spinner {
+      width: 15px; height: 15px; border-radius: 50%;
+      border: 2.5px solid rgba(79,70,229,.25);
+      border-top-color: #4f46e5;
+      animation: spin .8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
     label { display: block; text-align: right; font-size: 12.5px; font-weight: 700; color: #6a7590; margin-bottom: 6px; }
     .row { display: flex; gap: 8px; }
     input {
@@ -73,22 +89,24 @@
       </svg>
     </div>
     <h1>مدیریت پروژه تیمی</h1>
-    <p class="sub">آدرس کامپیوترِ میزبان را وارد کنید<br>(همان آدرسی که هنگام اجرای برنامه روی میزبان چاپ می‌شود)</p>
+    <p class="sub">در حال جستجوی سرور روی شبکه…<br>هر وقت کامپیوتر میزبان را باز کنید، خودکار پیدا و وصل می‌شود.</p>
 
-    <label for="host">آدرس سرور — مثلا ۱۹۲.۱۶۸.۴۳.۱۰:۸۷۸۷</label>
+    <div class="status" id="status"><span class="spinner"></span><span id="statusText">در حال جستجوی سرور…</span></div>
+
+    <label for="host">اگر خودکار found نشد، آدرس را دستی بنویسید</label>
     <div class="row">
       <input id="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="192.168.x.x:8787">
     </div>
     <div class="err" id="err">آدرس معتبر نیست؛ فقط شماره IP یا نام میزبان و اختیارا پورت بنویسید.</div>
-    <button id="go">اتصال</button>
+    <button id="go">اتصال دستی</button>
 
     <div class="chips" id="chips"></div>
 
     <div class="hint">
       <b>نکته‌ها:</b><br>
-      • گوشی و میزبان باید به یک هات‌اسپات/وای‌فای وصل باشند.<br>
+      • گوشی و کامپیوتر میزبان باید به یک هات‌اسپات/وای‌فای وصل باشند.<br>
       • پورت پیش‌فرض <b>8787</b> است.<br>
-      • اگر بارگذاری نشد، با دکمه برگشت گوشی به این صفحه برگردید و آدرس را چک کنید — آخرین آدرس‌ها همین پایین ذخیره می‌شوند.
+      • معمولاً نیازی نیست آدرس را بنویسید — اپ خودکار سرور را می‌یابد.
     </div>
   </div>
 
@@ -97,9 +115,17 @@
       var input = document.getElementById('host');
       var err = document.getElementById('err');
       var chips = document.getElementById('chips');
+      var statusBox = document.getElementById('status');
+      var statusText = document.getElementById('statusText');
       var KEY = 'pm.hosts';
       var hosts = [];
       try { hosts = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) { hosts = []; }
+      var autoConnected = false;
+
+      function setStatus(text, cls) {
+        statusText.textContent = text;
+        statusBox.className = 'status' + (cls ? ' ' + cls : '');
+      }
 
       function renderChips() {
         chips.innerHTML = '';
@@ -118,14 +144,19 @@
         renderChips();
       }
 
+      function connectTo(raw) {
+        if (!/:\d{1,5}$/.test(raw)) raw = raw + ':8787';
+        remember(raw);
+        setStatus('وصل شدن به ' + raw + '…', 'ok');
+        // با location.assign می‌مانیم تا با دکمه برگشت گوشی به همین صفحه برگردیم
+        window.location.assign('http://' + raw + '/');
+      }
+
       function go() {
         var raw = input.value.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
         if (!/^[\w.-]+(:\d{1,5})?$/.test(raw)) { err.style.display = 'block'; return; }
-        if (!/:\d{1,5}$/.test(raw)) raw = raw + ':8787';
         err.style.display = 'none';
-        remember(raw);
-        // با location.assign می‌مانیم تا با دکمه برگشت گوشی به همین صفحه برگردیم
-        window.location.assign('http://' + raw + '/');
+        connectTo(raw);
       }
 
       document.getElementById('go').addEventListener('click', go);
@@ -133,7 +164,41 @@
 
       if (hosts.length) input.value = hosts[0];
       renderChips();
-      if (window.cordova) document.addEventListener('deviceready', function () {}, false);
+
+      // ===== کشف خودکار سرور با UDP broadcast =====
+      function autoDiscover() {
+        if (!window.cordova || !window.IonicDiscover) {
+          setStatus('پلاگین کشف उपलब्ध نیست — آدرس دستی بنویسید', 'err');
+          return;
+        }
+        window.IonicDiscover.start().then(function () {
+          setStatus('در حال جستجوی سرور روی شبکه…');
+          // هر ۱٫۵ ثانیه یک بار سرورهای کشف‌شده را بپرس
+          setInterval(function () {
+            if (autoConnected) return;
+            window.IonicDiscover.getServices().then(function (data) {
+              var services = (data && data.services) || [];
+              for (var i = 0; i < services.length; i++) {
+                var s = services[i];
+                if (s && s.name === 'project-manager' && s.address) {
+                  autoConnected = true;
+                  setStatus('سرور یافت شد — در حال اتصال…', 'ok');
+                  connectTo(s.address + ':' + s.port);
+                  return;
+                }
+              }
+            }).catch(function () { /* دوباره تلاش می‌کنیم */ });
+          }, 1500);
+        }).catch(function () {
+          setStatus('پلاگین کشف فراخوانی نشد — آدرس دستی بنویسید', 'err');
+        });
+      }
+
+      if (window.cordova) {
+        document.addEventListener('deviceready', autoDiscover, false);
+      } else {
+        setStatus('در مرورگر اجرای بهذا شکل غیرمعتبر است — از اپ مبتنی بر Cordova استفاده کنید', 'err');
+      }
     })();
   </script>
 </body>

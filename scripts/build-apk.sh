@@ -3,7 +3,8 @@
 # این اسکریپت روی GitHub Actions اجرا می‌شود (نیازمند Android SDK + JDK 17)
 # خروجی: dist/project-manager-v<نسخه>-android.apk
 set -euo pipefail
-cd "$(dirname "$0")/.."
+REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$REPO_ROOT"
 
 # کل خروجی برای اشکال‌زدایی ذخیره می‌شود
 exec > >(tee /tmp/apk-build.log) 2>&1
@@ -29,6 +30,9 @@ cp public/icons/icon-512.png "$WORK/app/res/icon.png"
 echo "→ افزودن پلتفرم اندروید (android@13 — سازگار با JDK 17)…"
 cd "$WORK/app"
 cordova platform add android@13 --no-telemetry
+
+echo "→ افزودن پلاگین کشف خودکار سرور (UDP broadcast)…"
+cordova plugin add "$REPO_ROOT/apk/plugin/cordova-plugin-ionic-discover" --no-telemetry
 
 # اجازه ترافیک HTTP شبکه داخلی (Cleartext)
 MANIFEST="platforms/android/app/src/main/AndroidManifest.xml"

@@ -1,0 +1,49 @@
+{
+  "name": "project-manager-desktop",
+  "productName": "Project-Manager",
+  "version": "1.2.0",
+  "description": "مدیریت پروژه تیمی — اپ دسکتاپ (هم‌گام‌سازی زنده روی شبکه داخلی)",
+  "main": "main.js",
+  "author": "Sajjad",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder",
+    "build:win": "electron-builder --win",
+    "build:linux": "electron-builder --linux"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.sajjad.projectmanager",
+    "productName": "Project-Manager",
+    "copyright": "Copyright © Sajjad",
+    "directories": {
+      "output": "../dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "package.json"
+    ],
+    "extraResources": [
+      { "from": "../server.js", "to": "server.js" },
+      { "from": "../public", "to": "public" }
+    ],
+    "win": {
+      "target": "portable",
+      "artifactName": "project-manager-v${version}-windows.exe"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Office",
+      "icon": "icon.png",
+      "artifactName": "Project-Manager-${version}-${arch}.${ext}"
+    }
+  }
+}

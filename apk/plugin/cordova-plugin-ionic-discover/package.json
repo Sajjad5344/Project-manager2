@@ -1,0 +1,47 @@
+{
+    "name": "@webnativellc/cordova-plugin-ionic-discover",
+    "version": "1.0.5",
+    "description": "Cordova Ionic Discover plugin",
+    "cordova": {
+        "id": "cordova-plugin-ionic-discover",
+        "platforms": [
+            "ios"
+        ]
+    },
+    "scripts": {
+        "sync_plugin_xml": "sync-cordova-xml package.json plugin.xml --output=plugin.xml",
+        "version": "npm run sync_plugin_xml && git add plugin.xml",
+        "publish": "npm publish --access public",
+        "deploy": "np --yolo"
+    },
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/damiant/cordova-plugin-discover.git"
+    },
+    "keywords": [
+        "ecosystem:cordova",
+        "cordova-android",
+        "cordova-ios",
+        "cordova",
+        "plugin",
+        "network",
+        "zeroconf",
+        "bonjour",
+        "mdns",
+        "service",
+        "discovery"
+    ],
+    "author": {
+        "name": "Manu Mtz.-Almeida",
+        "url": "https://github.com/manucorporat"
+    },
+    "license": "MIT",
+    "bugs": {
+        "url": "https://github.com/ionic-team/cordova-plugin-ionic-discover/issues"
+    },
+    "homepage": "https://github.com/ionic-team/cordova-plugin-ionic-discover",
+    "devDependencies": {
+        "np": "^2.16.0",
+        "sync-cordova-xml": "^0.4.0"
+    }
+}
