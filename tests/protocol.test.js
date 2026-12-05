@@ -290,9 +290,44 @@ async function waitFor(fn, desc, timeout) {
   await waitFor(async () => {
     try {
       const saved = JSON.parse(require('fs').readFileSync(dataFile, 'utf8'));
-      return saved.members && saved.members.length === 1;
+      return saved.projects && saved.projects[0].members && saved.projects[0].members.length === 1;
     } catch (_) { return false; }
   }, 'data persisted to disk');
+
+  /* === مدیریت پروژه‌های متعدد === */
+  //清空 B 的队列，避免匹配到之前的 stale 状态消息
+  B.queue.length = 0;
+  // اضافه کردن پروژه دوم (از B — A قبلاً قطع شده)
+  B.send({ type: 'action', person: 'سارا', action: { type: 'addProject', name: 'پروژه دوم' } });
+  const stP2 = await B.wait((m) => m.type === 'state' && (m.state.projects || []).length === 2, 'two projects');
+  assert.equal(stP2.state.projects[1].name, 'پروژه دوم', 'second project name');
+  assert.equal(stP2.state.activeProjectId, stP2.state.projects[1].id, 'new project is active');
+
+  // داده‌های پروژه دوم خالی است
+  assert.equal((stP2.state.members || []).length, 0, 'second project has no members');
+  assert.equal((stP2.state.expenses || []).length, 0, 'second project has no expenses');
+
+  // اضافه کردن هزینه به پروژه دوم
+  B.send({ type: 'action', person: 'سارا', action: { type: 'addExpense', projectId: stP2.state.projects[1].id, title: 'خریج پروژه دو', amount: '۵۰۰۰۰' } });
+  const stP2e = await B.wait((m) => m.type === 'state' && (m.state.expenses || []).length === 1, 'expense in project 2');
+  assert.equal(stP2e.state.expenses[0].title, 'خریج پروژه دو', 'expense title');
+
+  // برگشت به پروژه اول: هزینه‌ها از پروژه دوم ناپدید می‌شود، اعضا از پروژه اول باقی می‌ماند
+  B.send({ type: 'action', person: 'سارا', action: { type: 'switchProject', projectId: stP2.state.projects[0].id } });
+  const stP1 = await B.wait((m) => m.type === 'state' && m.state.activeProjectId === stP2.state.projects[0].id, 'switched to project 1');
+  assert.equal((stP1.state.expenses || []).length, 1, 'project 1 expenses intact (1 from earlier)');
+  assert.equal(stP1.state.expenses[0].title, 'چسب و ابزار', 'project 1 keeps its own expense');
+  assert.equal((stP1.state.members || []).length, 1, 'project 1 members intact');
+
+  // حذف پروژه دوم
+  B.send({ type: 'action', person: 'سارا', action: { type: 'deleteProject', projectId: stP2.state.projects[1].id } });
+  const stDel = await B.wait((m) => m.type === 'state' && (m.state.projects || []).length === 1, 'project deleted');
+  assert.equal(stDel.state.activeProjectId, stP2.state.projects[0].id, 'active back to remaining');
+
+  // حذف آخرین پروژه رد می‌شود
+  B.send({ type: 'action', person: 'سارا', action: { type: 'deleteProject', projectId: stP2.state.projects[0].id } });
+  const rDel = await B.wait((m) => m.type === 'ack' && m.ok === false, 'delete last project rejected');
+  assert.ok(rDel, 'cannot delete last project');
 
   srv.kill();
   console.log('✅ همه تست‌ها پاس شد (' + pres.online.length + ' نفر آنلاین در تست)');

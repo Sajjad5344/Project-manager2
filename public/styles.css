@@ -123,6 +123,93 @@ body {
 
 .header-tools { display: flex; align-items: center; gap: 8px; flex: none; }
 
+/* مبدل پروژه در نوار بالا */
+.proj-switcher {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  max-width: 50vw;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+.proj-switcher::-webkit-scrollbar { display: none; }
+.proj-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(255, 255, 255, .16);
+  border: 1px solid transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+  transition: background .15s;
+}
+.proj-chip:hover { background: rgba(255, 255, 255, .26); }
+.proj-chip.active {
+  background: #fff;
+  color: var(--primary);
+}
+.proj-chip svg { width: 14px; height: 14px; }
+.proj-add {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .16);
+  border: 0;
+  color: #fff;
+  cursor: pointer;
+  flex: none;
+}
+.proj-add:hover { background: rgba(255, 255, 255, .28); }
+.proj-add svg { width: 16px; height: 16px; }
+
+/* لیست پروژه‌ها در تب پروژه */
+.proj-list { display: flex; flex-direction: column; gap: 6px; }
+.proj-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-soft);
+  border-radius: 12px;
+  padding: 6px 8px;
+}
+.proj-row.active { background: var(--primary-soft); border: 1px solid var(--primary-soft-2); }
+.proj-row-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  text-align: right;
+}
+.proj-row-btn svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.proj-row-btn .grow { flex: 1; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-row .badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--primary);
+  background: var(--primary-soft-2);
+  padding: 2px 8px;
+  border-radius: 999px;
+  flex: none;
+}
+
 .status-pill {
   display: inline-flex;
   align-items: center;

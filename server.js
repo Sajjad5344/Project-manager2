@@ -193,10 +193,10 @@ function asItems(v, maxText) {
 
 /* ---------------- مدل داده ---------------- */
 
-function defaultState() {
+function defaultProject(name) {
   return {
-    rev: 1,
-    updatedAt: nowISO(),
+    id: uid(),
+    name: asText(name, 60).trim() || 'پروژه',
     project: { name: '', generalNote: '', detailNote: '' }, // تب ۱ و ۲
     members: [],   // تب ۳: {id, name, duties:[{id,text}]}
     expenses: [],  // تب ۴ و ۵: {id, title, amount, payerId, note}
@@ -206,23 +206,34 @@ function defaultState() {
   };
 }
 
-function sanitizeState(raw) {
-  const d = defaultState();
-  if (!raw || typeof raw !== 'object') return null;
+function defaultState() {
+  const p = defaultProject('پروژه اصلی');
+  return {
+    rev: 1,
+    updatedAt: nowISO(),
+    activeProjectId: p.id,
+    projects: [p],
+  };
+}
+
+// 들له‌سازی یک پروژه: هر حوزه را به‌صورت مستقل تنیت می‌کند.
+function sanitizeProject(raw, fallbackName) {
+  const p = defaultProject(fallbackName || (raw && raw.name));
+  if (!raw || typeof raw !== 'object') return p;
   if (raw.project && typeof raw.project === 'object') {
-    d.project.name = asText(raw.project.name, 120);
-    d.project.generalNote = asText(raw.project.generalNote, 5000);
-    d.project.detailNote = asText(raw.project.detailNote, 20000);
+    p.project.name = asText(raw.project.name, 120);
+    p.project.generalNote = asText(raw.project.generalNote, 5000);
+    p.project.detailNote = asText(raw.project.detailNote, 20000);
   }
   if (Array.isArray(raw.members)) {
-    d.members = raw.members.slice(0, 200).map((m) => ({
+    p.members = raw.members.slice(0, 200).map((m) => ({
       id: idOf(m && m.id),
       name: asText(m && m.name, 60).trim() || 'عضو',
       duties: asDuties(m && m.duties),
     }));
   }
   if (Array.isArray(raw.expenses)) {
-    d.expenses = raw.expenses.slice(0, 3000).map((e) => ({
+    p.expenses = raw.expenses.slice(0, 3000).map((e) => ({
       id: idOf(e && e.id),
       title: asText(e && e.title, 120) || 'بدون عنوان',
       amount: asAmount(e && e.amount),
@@ -231,7 +242,7 @@ function sanitizeState(raw) {
     }));
   }
   if (Array.isArray(raw.stages)) {
-    d.stages = raw.stages.slice(0, 500).map((s) => ({
+    p.stages = raw.stages.slice(0, 500).map((s) => ({
       id: idOf(s && s.id),
       title: asText(s && s.title, 120) || 'مرحله',
       detail: asText(s && s.detail, 1000),
@@ -239,7 +250,7 @@ function sanitizeState(raw) {
     }));
   }
   if (Array.isArray(raw.customTabs)) {
-    d.customTabs = raw.customTabs.slice(0, 50).map((t) => ({
+    p.customTabs = raw.customTabs.slice(0, 50).map((t) => ({
       id: idOf(t && t.id),
       title: asText(t && t.title, 60).trim() || 'برگه',
       items: asItems(t && t.items, 300),
@@ -249,11 +260,43 @@ function sanitizeState(raw) {
     for (const [k, v] of Object.entries(raw.personal)) {
       const key = normPerson(k);
       if (!key) continue;
-      d.personal[key] = asItems(v, 300);
+      p.personal[key] = asItems(v, 300);
     }
+  }
+  return p;
+}
+
+function sanitizeState(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const d = defaultState();
+
+  // ساختار جدید: projects آرایه‌ای از پروژه‌ها
+  if (Array.isArray(raw.projects) && raw.projects.length) {
+    d.projects = raw.projects.slice(0, 50).map((p) => sanitizeProject(p)).filter(Boolean);
+    if (!d.projects.length) d.projects = [defaultProject('پروژه اصلی')];
+    const active = idOrNull(raw.activeProjectId) || d.projects[0].id;
+    d.activeProjectId = d.projects.some((p) => p.id === active) ? active : d.projects[0].id;
+  } else if (raw.project || raw.members || raw.expenses || raw.stages || raw.customTabs || raw.personal) {
+    // ساختار قدیمی (تک پروژه): داده‌های پهن را در یک پروژه جابه‌جا می‌کنیم
+    const p = sanitizeProject({
+      project: raw.project,
+      members: raw.members,
+      expenses: raw.expenses,
+      stages: raw.stages,
+      customTabs: raw.customTabs,
+      personal: raw.personal,
+    }, 'پروژه اصلی');
+    d.projects = [p];
+    d.activeProjectId = p.id;
   }
   d.rev = Math.max(1, Number(raw.rev) || 1);
   return d;
+}
+
+// ساختن پروژه‌ای که باید عملیات روی آن اعمال شود
+function projectForAction(action) {
+  const id = idOrNull(action && action.projectId) || state.activeProjectId;
+  return state.projects.find((p) => p.id === id) || state.projects[0] || null;
 }
 
 /* ---------------- بارگذاری و ذخیره ---------------- */
@@ -341,18 +384,54 @@ function applyActionInner(person, action) {
   const key = normPerson(person || '');
   const t = action.type;
 
+  /* --- مدیریت پروژه‌ها --- */
+  if (t === 'addProject') {
+    const name = asText(action.name, 60).trim() || 'پروژه جدید';
+    const p = defaultProject(name);
+    state.projects.push(p);
+    state.activeProjectId = p.id;
+    return OK;
+  }
+  if (t === 'deleteProject') {
+    if (state.projects.length <= 1) return err('حداقل یک پروژه باید بماند');
+    const id = idOrNull(action.projectId) || state.activeProjectId;
+    const i = state.projects.findIndex((p) => p.id === id);
+    if (i < 0) return err('پروژه پیدا نشد');
+    state.projects.splice(i, 1);
+    if (state.activeProjectId === id) state.activeProjectId = state.projects[0].id;
+    return OK;
+  }
+  if (t === 'renameProject') {
+    const id = idOrNull(action.projectId) || state.activeProjectId;
+    const p = state.projects.find((x) => x.id === id);
+    if (!p) return err('پروژه پیدا نشد');
+    const name = asText(action.name, 60).trim();
+    if (name) p.name = name;
+    return OK;
+  }
+  if (t === 'switchProject') {
+    const id = idOrNull(action.projectId) || state.activeProjectId;
+    if (!state.projects.some((p) => p.id === id)) return err('پروژه پیدا نشد');
+    state.activeProjectId = id;
+    return OK;
+  }
+
+  // تمام عملیات‌های داده روی پروژه فعلی (یا پروژه‌ی مشخص در action) اعمال می‌شوند
+  const proj = projectForAction(action);
+  if (!proj) return err('پروژه پیدا نشد');
+
   switch (t) {
     /* --- تب ۱ و ۲ --- */
     case 'setProject': {
-      if ('name' in action) state.project.name = asText(action.name, 120);
-      if ('generalNote' in action) state.project.generalNote = asText(action.generalNote, 5000);
-      if ('detailNote' in action) state.project.detailNote = asText(action.detailNote, 20000);
+      if ('name' in action) proj.project.name = asText(action.name, 120);
+      if ('generalNote' in action) proj.project.generalNote = asText(action.generalNote, 5000);
+      if ('detailNote' in action) proj.project.detailNote = asText(action.detailNote, 20000);
       return OK;
     }
 
     /* --- تب ۳: اعضا --- */
     case 'addMember': {
-      state.members.push({
+      proj.members.push({
         id: uid(),
         name: asText(action.name, 60).trim() || 'عضو جدید',
         duties: asDuties(action.duties),
@@ -360,17 +439,17 @@ function applyActionInner(person, action) {
       return OK;
     }
     case 'updateMember': {
-      const m = state.members.find((x) => x.id === action.id);
+      const m = proj.members.find((x) => x.id === action.id);
       if (!m) return err('عضو پیدا نشد');
       if ('name' in action) m.name = asText(action.name, 60).trim() || m.name;
       if ('duties' in action) m.duties = asDuties(action.duties);
       return OK;
     }
     case 'deleteMember': {
-      const i = state.members.findIndex((x) => x.id === action.id);
+      const i = proj.members.findIndex((x) => x.id === action.id);
       if (i >= 0) {
-        state.members.splice(i, 1);
-        for (const e of state.expenses) if (e.payerId === action.id) e.payerId = null;
+        proj.members.splice(i, 1);
+        for (const e of proj.expenses) if (e.payerId === action.id) e.payerId = null;
       }
       return OK;
     }
@@ -379,7 +458,7 @@ function applyActionInner(person, action) {
     case 'addExpense': {
       const title = asText(action.title, 120).trim();
       if (!title) return err('عنوان خرید را بنویسید');
-      state.expenses.push({
+      proj.expenses.push({
         id: uid(),
         title,
         amount: asAmount(action.amount),
@@ -389,7 +468,7 @@ function applyActionInner(person, action) {
       return OK;
     }
     case 'updateExpense': {
-      const e = state.expenses.find((x) => x.id === action.id);
+      const e = proj.expenses.find((x) => x.id === action.id);
       if (!e) return err('هزینه پیدا نشد');
       if ('title' in action && asText(action.title, 120).trim()) e.title = asText(action.title, 120).trim();
       if ('amount' in action) e.amount = asAmount(action.amount);
@@ -398,14 +477,14 @@ function applyActionInner(person, action) {
       return OK;
     }
     case 'deleteExpense': {
-      const i = state.expenses.findIndex((x) => x.id === action.id);
-      if (i >= 0) state.expenses.splice(i, 1);
+      const i = proj.expenses.findIndex((x) => x.id === action.id);
+      if (i >= 0) proj.expenses.splice(i, 1);
       return OK;
     }
 
     /* --- تب ۶: مراحل --- */
     case 'addStage': {
-      state.stages.push({
+      proj.stages.push({
         id: uid(),
         title: asText(action.title, 120).trim() || 'مرحله جدید',
         detail: asText(action.detail, 1000),
@@ -414,35 +493,35 @@ function applyActionInner(person, action) {
       return OK;
     }
     case 'updateStage': {
-      const s = state.stages.find((x) => x.id === action.id);
+      const s = proj.stages.find((x) => x.id === action.id);
       if (!s) return err('مرحله پیدا نشد');
       if ('title' in action && asText(action.title, 120).trim()) s.title = asText(action.title, 120).trim();
       if ('detail' in action) s.detail = asText(action.detail, 1000);
       return OK;
     }
     case 'toggleStage': {
-      const s = state.stages.find((x) => x.id === action.id);
+      const s = proj.stages.find((x) => x.id === action.id);
       if (!s) return err('مرحله پیدا نشد');
       s.done = !s.done;
       return OK;
     }
     case 'deleteStage': {
-      const i = state.stages.findIndex((x) => x.id === action.id);
-      if (i >= 0) state.stages.splice(i, 1);
+      const i = proj.stages.findIndex((x) => x.id === action.id);
+      if (i >= 0) proj.stages.splice(i, 1);
       return OK;
     }
     case 'moveStage': {
-      const i = state.stages.findIndex((x) => x.id === action.id);
+      const i = proj.stages.findIndex((x) => x.id === action.id);
       const j = i + (action.dir === -1 ? -1 : 1);
-      if (i < 0 || j < 0 || j >= state.stages.length) return OK;
-      const [row] = state.stages.splice(i, 1);
-      state.stages.splice(j, 0, row);
+      if (i < 0 || j < 0 || j >= proj.stages.length) return OK;
+      const [row] = proj.stages.splice(i, 1);
+      proj.stages.splice(j, 0, row);
       return OK;
     }
 
     /* --- تب‌های اضافه --- */
     case 'addTab': {
-      state.customTabs.push({
+      proj.customTabs.push({
         id: uid(),
         title: asText(action.title, 60).trim() || 'برگه جدید',
         items: [],
@@ -450,19 +529,19 @@ function applyActionInner(person, action) {
       return OK;
     }
     case 'renameTab': {
-      const tb = state.customTabs.find((x) => x.id === action.id);
+      const tb = proj.customTabs.find((x) => x.id === action.id);
       if (!tb) return err('برگه پیدا نشد');
       const title = asText(action.title, 60).trim();
       if (title) tb.title = title;
       return OK;
     }
     case 'deleteTab': {
-      const i = state.customTabs.findIndex((x) => x.id === action.id);
-      if (i >= 0) state.customTabs.splice(i, 1);
+      const i = proj.customTabs.findIndex((x) => x.id === action.id);
+      if (i >= 0) proj.customTabs.splice(i, 1);
       return OK;
     }
     case 'addItem': {
-      const tb = state.customTabs.find((x) => x.id === action.tabId);
+      const tb = proj.customTabs.find((x) => x.id === action.tabId);
       if (!tb) return err('برگه پیدا نشد');
       const text = asText(action.text, 300).trim();
       if (!text) return err('متن خالی است');
@@ -470,7 +549,7 @@ function applyActionInner(person, action) {
       return OK;
     }
     case 'updateItem': {
-      const tb = state.customTabs.find((x) => x.id === action.tabId);
+      const tb = proj.customTabs.find((x) => x.id === action.tabId);
       const it = tb && tb.items.find((x) => x.id === action.id);
       if (!it) return err('مورد پیدا نشد');
       const text = asText(action.text, 300).trim();
@@ -478,14 +557,14 @@ function applyActionInner(person, action) {
       return OK;
     }
     case 'toggleItem': {
-      const tb = state.customTabs.find((x) => x.id === action.tabId);
+      const tb = proj.customTabs.find((x) => x.id === action.tabId);
       const it = tb && tb.items.find((x) => x.id === action.id);
       if (!it) return err('مورد پیدا نشد');
       it.done = !it.done;
       return OK;
     }
     case 'deleteItem': {
-      const tb = state.customTabs.find((x) => x.id === action.tabId);
+      const tb = proj.customTabs.find((x) => x.id === action.tabId);
       if (!tb) return err('برگه پیدا نشد');
       const i = tb.items.findIndex((x) => x.id === action.id);
       if (i >= 0) tb.items.splice(i, 1);
@@ -497,13 +576,13 @@ function applyActionInner(person, action) {
       if (!key) return err('ابتدا نام خود را انتخاب کنید');
       const text = asText(action.text, 300).trim();
       if (!text) return err('متن خالی است');
-      if (!Array.isArray(state.personal[key])) state.personal[key] = [];
-      state.personal[key].push({ id: uid(), text, done: false });
+      if (!Array.isArray(proj.personal[key])) proj.personal[key] = [];
+      proj.personal[key].push({ id: uid(), text, done: false });
       return OK;
     }
     case 'updatePersonal': {
       if (!key) return err('ابتدا نام خود را انتخاب کنید');
-      const list = state.personal[key] || [];
+      const list = proj.personal[key] || [];
       const it = list.find((x) => x.id === action.id);
       if (!it) return err('مورد پیدا نشد');
       const text = asText(action.text, 300).trim();
@@ -512,7 +591,7 @@ function applyActionInner(person, action) {
     }
     case 'togglePersonal': {
       if (!key) return err('ابتدا نام خود را انتخاب کنید');
-      const list = state.personal[key] || [];
+      const list = proj.personal[key] || [];
       const it = list.find((x) => x.id === action.id);
       if (!it) return err('مورد پیدا نشد');
       it.done = !it.done;
@@ -520,7 +599,7 @@ function applyActionInner(person, action) {
     }
     case 'deletePersonal': {
       if (!key) return err('ابتدا نام خود را انتخاب کنید');
-      const list = state.personal[key] || [];
+      const list = proj.personal[key] || [];
       const i = list.findIndex((x) => x.id === action.id);
       if (i >= 0) list.splice(i, 1);
       return OK;
@@ -544,15 +623,19 @@ function applyActionInner(person, action) {
 /* ---------------- خروجی عمومی برای هر شخص ---------------- */
 
 // داده «عمومی» برای همه ارسال می‌شود؛ داده «شخصی» فقط به صاحبش می‌رسد.
+// این خروجی شامل لیست پروژه‌ها و داده‌های کامل پروژه فعال است.
 function publicStateFor(person) {
   const key = normPerson(person || '');
-  const mine = key && Array.isArray(state.personal[key]) ? state.personal[key] : [];
+  const proj = state.projects.find((p) => p.id === state.activeProjectId) || state.projects[0];
+  const mine = key && Array.isArray(proj.personal[key]) ? proj.personal[key] : [];
   return {
-    project: state.project,
-    members: state.members,
-    expenses: state.expenses,
-    stages: state.stages,
-    customTabs: state.customTabs,
+    activeProjectId: state.activeProjectId,
+    projects: state.projects.map((p) => ({ id: p.id, name: p.name })),
+    project: proj.project,
+    members: proj.members,
+    expenses: proj.expenses,
+    stages: proj.stages,
+    customTabs: proj.customTabs,
     personal: mine.length ? { [key]: mine } : {},
   };
 }

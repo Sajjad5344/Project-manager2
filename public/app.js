@@ -93,6 +93,7 @@ const S = {
   wsAttempt: 0,
 };
 let curTab = '';
+let curProjectId = ''; // پروژه‌ی فعلی که داده‌های S.data به آن تعلق دارد
 const lock = new Set();          // برگه‌های در حال ویرایش (برای جلوگیری از بازسازی وسط تایپ)
 const nodePend = new Map();      // node -> {t, action}
 let pendingSwitch = null;        // بعد از افزودن برگه جدید، خودکار به آن برویم
@@ -115,6 +116,10 @@ function customTabById(id) {
 /* --- ارسال عملیات --- */
 function act(action) {
   if (!S.data) return;
+  // پروژه‌ی فعلی را در هر عملیات درج می‌کنیم تا سرور بداند روی کدام پروژه يعمل کند
+  if (action && !action.projectId && action.type !== 'addProject' && action.type !== 'deleteProject' && action.type !== 'switchProject') {
+    action = { ...action, projectId: curProjectId };
+  }
   const msg = { type: 'action', person: S.person, action };
   if (S.ws && S.ws.readyState === 1) {
     S.ws.send(JSON.stringify(msg));
@@ -224,6 +229,12 @@ function handleMsg(m) {
     S.rev = m.rev || S.rev;
     S.data = m.state;
     if (m.online) S.online = m.online;
+    // همگام‌سازی پروژه‌ی فعلی با سرور
+    const projId = (S.data && S.data.activeProjectId) || '';
+    if (projId && projId !== curProjectId) {
+      curProjectId = projId;
+      localStorage.setItem('pm.project', projId);
+    }
     if (pendingSwitch) {
       const tabs = (S.data && S.data.customTabs) || [];
       if (tabs.length) curTab = tabs[tabs.length - 1].id;
@@ -274,12 +285,69 @@ function renderHeader() {
         el('div', { class: 'brand-sub', text: S.person ? 'پنل ' + S.person : 'بدون نام' }),
       )
     ),
+    projectSwitcher(),
     el('div', { class: 'header-tools' },
       avatars.length ? el('div', { class: 'online-avatars', title: 'آنلاین: ' + S.online.join('، ') }, avatars) : null,
       el('span', { class: 'status-pill ' + st[0] }, el('span', { class: 'dot' }), st[1]),
       el('button', { class: 'icon-btn', 'aria-label': 'تنظیمات', onclick: (e) => { e.stopPropagation(); toggleMenu(); } }, icon('dots')),
     )
   );
+}
+
+/* --- تغییر پروژه (در نوار بالا) --- */
+function projectSwitcher() {
+  const projects = (S.data && S.data.projects) || [];
+  if (!projects.length) return null;
+  const wrap = el('div', { class: 'proj-switcher' });
+  for (const p of projects) {
+    const active = p.id === curProjectId;
+    wrap.append(
+      el('button', {
+        class: 'proj-chip' + (active ? ' active' : ''),
+        onclick: () => switchProject(p.id),
+        title: active ? 'پروژه فعلی' : 'switch به این پروژه',
+      }, icon('board'), p.name || 'پروژه')
+    );
+  }
+  wrap.append(
+    el('button', { class: 'proj-add', title: 'پروژه جدید', onclick: addProjectFlow }, icon('plus'))
+  );
+  return wrap;
+}
+
+function switchProject(id) {
+  if (id === curProjectId) return;
+  // فوری UI را با داده‌های فعلی يفعله نکنید؛ بعد از ack سرور، handleMsg داده‌های جدید را می‌آورد
+  act({ type: 'switchProject', projectId: id });
+}
+
+function addProjectFlow() {
+  showPrompt('پروژه جدید', { placeholder: 'اسم پروژه را بنویس…', okLabel: 'ایجاد', onOk: (v) => {
+    const t = v.trim();
+    if (!t) { toast('یک نام بنویس'); return; }
+    pendingSwitch = null;
+    act({ type: 'addProject', name: t });
+  } });
+}
+
+function renameProjectFlow() {
+  if (!S.data || !S.data.projects) return;
+  const proj = S.data.projects.find((p) => p.id === curProjectId);
+  if (!proj) return;
+  showPrompt('تغییر نام پروژه', { value: proj.name, placeholder: 'نام جدید', onOk: (v) => {
+    const t = v.trim();
+    if (t) act({ type: 'renameProject', projectId: curProjectId, name: t });
+  } });
+}
+
+function deleteProjectFlow() {
+  if (!S.data || !S.data.projects) return;
+  if (S.data.projects.length <= 1) { toast('حداقل یک پروژه باید بماند'); return; }
+  const proj = S.data.projects.find((p) => p.id === curProjectId);
+  if (!proj) return;
+  showConfirm('پروژه «' + (proj.name || 'بدون نام') + '» و همه داده‌هایش حذف شود؟', () => {
+    act({ type: 'deleteProject', projectId: curProjectId });
+  });
 }
 
 function renderOffline() {
@@ -383,6 +451,53 @@ function renderProject(box) {
       hintText('خودکار ذخیره می‌شود و برای همه اعضای متصل فوری به‌روز می‌شود.'),
     ),
   );
+
+  // مدیریت پروژه‌ها
+  const projects = (S.data && S.data.projects) || [];
+  if (projects.length > 1) {
+    const list = el('div', { class: 'proj-list' });
+    for (const pr of projects) {
+      const active = pr.id === curProjectId;
+      list.append(
+        el('div', { class: 'proj-row' + (active ? ' active' : '') },
+          el('button', { class: 'proj-row-btn', onclick: () => switchProject(pr.id) },
+            icon('board'),
+            el('span', { class: 'grow', text: pr.name || 'پروژه' }),
+            active ? el('span', { class: 'badge', text: 'فعلی' }) : null,
+          ),
+          el('button', { class: 'btn-x', title: 'تغییر نام', 'aria-label': 'تغییر نام', onclick: () => {
+            // تغییر نام پروژه غیرفعال: فقط پروژه فعلی را می‌توان تغییر نام داد
+            if (pr.id === curProjectId) renameProjectFlow();
+          } }, icon('pencil')),
+          !active ? el('button', { class: 'btn-x', title: 'حذف پروژه', 'aria-label': 'حذف پروژه', onclick: () => {
+            if (projects.length <= 1) { toast('حداقل یک پروژه باید بماند'); return; }
+            showConfirm('پروژه «' + (pr.name || 'بدون نام') + '» و همه داده‌هایش حذف شود؟', () => {
+              act({ type: 'deleteProject', projectId: pr.id });
+            });
+          } }, icon('trash')) : null,
+        )
+      );
+    }
+    box.append(
+      el('div', { class: 'card' },
+        cardTitle('users', 'مدیریت پروژه‌ها'),
+        list,
+        el('button', { class: 'btn block', style: 'margin-top:10px', onclick: addProjectFlow }, icon('plus'), 'پروژه جدید'),
+        hintText('می‌توانی چندین پروژه داشته باشی و با دکمه‌های بالا بین آن‌ها جابجا شوی. داده‌های هر پروژه جداگانه ذخیره می‌شود.'),
+      ),
+    );
+  } else {
+    box.append(
+      el('div', { class: 'card' },
+        cardTitle('users', 'مدیریت پروژه‌ها'),
+        el('div', { class: 'row' },
+          el('button', { class: 'btn', onclick: addProjectFlow }, icon('plus'), 'پروژه جدید'),
+          el('button', { class: 'btn ghost', onclick: renameProjectFlow }, icon('pencil'), 'تغییر نام'),
+        ),
+        hintText('برای کار روی چندین پروژه همزمان، پروژه‌های بیشتری اضافه کن. از نوار بالا هم می‌توانی بین پروژه‌ها جابجا شوی.'),
+      ),
+    );
+  }
 }
 
 /* ---------- تب ۲: جزئیات ---------- */
@@ -777,6 +892,7 @@ function toggleMenu() {
   const theme = document.documentElement.dataset.theme;
   const menu = el('div', { class: 'menu', onclick: (e) => e.stopPropagation() },
     menuItem('user', 'تغییر نام من', () => { closeMenu(); showGate(true); }),
+    menuItem('board', 'پروژه جدید', () => { closeMenu(); addProjectFlow(); }),
     menuItem('help', 'راهنما', () => { closeMenu(); showHelp(); }),
     menuItem('download', 'پشتیبان‌گیری از داده‌ها', () => { closeMenu(); backupData(); }),
     menuItem('upload', 'بازیابی از پشتیبان', () => { closeMenu(); restoreData(); }),
@@ -807,6 +923,7 @@ function showHelp() {
       el('div', {}, '• هر تغییری که می‌دهی، فوری برای همه دستگاه‌های متصل به همان شبکه اعمال می‌شود.'),
       el('div', {}, '• برگه «شخصی» فقط روی پنل خودت دیده می‌شود؛ بقیه آن را نمی‌بینند.'),
       el('div', {}, '• در برگه «هزینه‌ها» پرداخت‌کننده هر خرید را انتخاب کن تا در برگه «پرداخت‌ها» سهم هر نفر حساب شود.'),
+      el('div', {}, '• با دکمه «پروژه جدید» (نوار بالا یا منو) می‌توانی چندین پروژه بسازی و بین آن‌ها جابجا شوی؛ داده‌های هر پروژه جداگانه ذخیره می‌شود.'),
       el('div', {}, '• با آخرین دکمه نوار برگه‌ها (+ برگه جدید) می‌توانی هر تعداد برگه دلخواه بسازی.'),
       el('div', {}, '• برای تایپ، نیازی به دکمه ذخیره نیست؛ چند لحظه بعد از تایپ، خودکار ذخیره می‌شود.'),
     ),
@@ -921,6 +1038,9 @@ async function boot() {
     S.rev = j.rev;
     S.data = j.state;
     S.online = j.online || [];
+    // project فعلی: أول از localStorage، در غیر این صورت از سرور
+    curProjectId = (S.data && S.data.activeProjectId) || localStorage.getItem('pm.project') || '';
+    if (curProjectId) localStorage.setItem('pm.project', curProjectId);
   } catch (_) { S.data = null; }
 
   render();
