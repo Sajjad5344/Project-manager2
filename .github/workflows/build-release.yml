@@ -29,11 +29,11 @@ jobs:
 
       - name: ساخت AppImage اوبونتو
         working-directory: desktop
-        run: npx electron-builder --linux AppImage 2>&1 | tee /tmp/desktop-appimage.log
+        run: set -o pipefail; npx electron-builder --linux AppImage 2>&1 | tee /tmp/desktop-appimage.log
 
       - name: ساخت deb اوبونتو
         working-directory: desktop
-        run: npx electron-builder --linux deb 2>&1 | tee /tmp/desktop-deb.log
+        run: set -o pipefail; npx electron-builder --linux deb 2>&1 | tee /tmp/desktop-deb.log
 
       - name: گزارش خطا (در صورت شکست)
         if: failure()
