@@ -52,7 +52,7 @@ mkdir -p dist
 cp "$APK_ABS" "dist/project-manager-v$VERSION-android.apk"
 
 # اعتبارسنجی ساده
-python3 - "$APK_SRC" <<'PY'
+python3 - "$APK_ABS" <<'PY'
 import sys, zipfile
 z = zipfile.ZipFile(sys.argv[1])
 names = z.namelist()
