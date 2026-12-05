@@ -1,0 +1,14 @@
+{
+  "name": "team-project-manager",
+  "version": "1.0.0",
+  "description": "برنامه مدیریت پروژه تیمی با هم‌گام‌سازی زنده روی شبکه داخلی — بدون هیچ وابستگی خارجی، فقط Node.js",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node tests/protocol.test.js"
+  },
+  "engines": {
+    "node": ">=16"
+  },
+  "license": "MIT"
+}

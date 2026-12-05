@@ -1,0 +1,794 @@
+#!/usr/bin/env node
+/**
+ * مدیریت پروژه تیمی — سرور محلی (بدون هیچ وابستگی خارجی؛ فقط Node.js)
+ *
+ * وظایف این سرور:
+ *   ۱) سروکردن فایل‌های رابط کاربری از پوشه public/
+ *   ۲) هم‌گام‌سازی زنده بین همه دستگاه‌های متصل با WebSocket روی مسیر /_ws
+ *   ۳) ذخیره داده‌ها در فایل data.json (کنار همین فایل)
+ *
+ * اجرا:    node server.js [--port 8787] [--data مسیر-فایل-داده]
+ * متغیرها: PORT , PM_DATA
+ */
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+
+/* ---------------- تنظیمات ---------------- */
+
+const ROOT = __dirname;
+const PUBLIC_DIR = path.join(ROOT, 'public');
+
+function argVal(name) {
+  const i = process.argv.indexOf('--' + name);
+  return i > -1 ? process.argv[i + 1] : undefined;
+}
+
+const PORT = Number(process.env.PORT || argVal('port') || 8787);
+const DATA_FILE = path.resolve(process.env.PM_DATA || argVal('data') || path.join(ROOT, 'data.json'));
+
+/* ---------------- ابزارها ---------------- */
+
+const uid = () => crypto.randomBytes(8).toString('hex');
+const nowISO = () => new Date().toISOString();
+const asText = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+
+// تبدیل ارقام فارسی/عربی به لاتین (برای مبالغ)
+const FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
+const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+function toLatinDigits(v) {
+  return String(v)
+    .replace(/[۰-۹]/g, (d) => FA_DIGITS.indexOf(d))
+    .replace(/[٠-٩]/g, (d) => AR_DIGITS.indexOf(d));
+}
+
+function normPerson(s) {
+  return asText(s, 60).trim().replace(/\s+/g, ' ').toLowerCase();
+}
+function idOf(v) {
+  return typeof v === 'string' && /^[\w-]{1,32}$/.test(v) ? v : uid();
+}
+function idOrNull(v) {
+  return typeof v === 'string' && /^[\w-]{1,32}$/.test(v) ? v : null;
+}
+function asAmount(v) {
+  let n = Number(toLatinDigits(typeof v === 'string' ? v : String(v == null ? '' : v)).replace(/[^\d.-]/g, ''));
+  if (!Number.isFinite(n) || n < 0) n = 0;
+  return Math.min(n, 1e12);
+}
+function asBool(v) {
+  return v === true;
+}
+function asDuties(v) {
+  if (!Array.isArray(v)) return [];
+  return v
+    .slice(0, 50)
+    .map((d) => ({ id: idOf(d && d.id), text: asText(d && d.text, 200).trim() }))
+    .filter((d) => d.text);
+}
+function asItems(v, maxText) {
+  if (!Array.isArray(v)) return [];
+  return v
+    .slice(0, 500)
+    .map((it) => ({
+      id: idOf(it && it.id),
+      text: asText(it && it.text, maxText),
+      done: asBool(it && it.done),
+    }))
+    .filter((it) => it.text);
+}
+
+/* ---------------- مدل داده ---------------- */
+
+function defaultState() {
+  return {
+    rev: 1,
+    updatedAt: nowISO(),
+    project: { name: '', generalNote: '', detailNote: '' }, // تب ۱ و ۲
+    members: [],   // تب ۳: {id, name, duties:[{id,text}]}
+    expenses: [],  // تب ۴ و ۵: {id, title, amount, payerId, note}
+    stages: [],    // تب ۶: {id, title, detail, done}
+    customTabs: [],// تب‌های اضافه: {id, title, items:[{id,text,done}]}
+    personal: {},  // تب ۷: نام‌شخص -> [{id, text, done}]  (فقط برای خود شخص فرستاده می‌شود)
+  };
+}
+
+function sanitizeState(raw) {
+  const d = defaultState();
+  if (!raw || typeof raw !== 'object') return null;
+  if (raw.project && typeof raw.project === 'object') {
+    d.project.name = asText(raw.project.name, 120);
+    d.project.generalNote = asText(raw.project.generalNote, 5000);
+    d.project.detailNote = asText(raw.project.detailNote, 20000);
+  }
+  if (Array.isArray(raw.members)) {
+    d.members = raw.members.slice(0, 200).map((m) => ({
+      id: idOf(m && m.id),
+      name: asText(m && m.name, 60).trim() || 'عضو',
+      duties: asDuties(m && m.duties),
+    }));
+  }
+  if (Array.isArray(raw.expenses)) {
+    d.expenses = raw.expenses.slice(0, 3000).map((e) => ({
+      id: idOf(e && e.id),
+      title: asText(e && e.title, 120) || 'بدون عنوان',
+      amount: asAmount(e && e.amount),
+      payerId: idOrNull(e && e.payerId),
+      note: asText(e && e.note, 300),
+    }));
+  }
+  if (Array.isArray(raw.stages)) {
+    d.stages = raw.stages.slice(0, 500).map((s) => ({
+      id: idOf(s && s.id),
+      title: asText(s && s.title, 120) || 'مرحله',
+      detail: asText(s && s.detail, 1000),
+      done: asBool(s && s.done),
+    }));
+  }
+  if (Array.isArray(raw.customTabs)) {
+    d.customTabs = raw.customTabs.slice(0, 50).map((t) => ({
+      id: idOf(t && t.id),
+      title: asText(t && t.title, 60).trim() || 'برگه',
+      items: asItems(t && t.items, 300),
+    }));
+  }
+  if (raw.personal && typeof raw.personal === 'object') {
+    for (const [k, v] of Object.entries(raw.personal)) {
+      const key = normPerson(k);
+      if (!key) continue;
+      d.personal[key] = asItems(v, 300);
+    }
+  }
+  d.rev = Math.max(1, Number(raw.rev) || 1);
+  return d;
+}
+
+/* ---------------- بارگذاری و ذخیره ---------------- */
+
+let state = loadState();
+
+function loadState() {
+  try {
+    const raw = fs.readFileSync(DATA_FILE, 'utf8');
+    const s = sanitizeState(JSON.parse(raw));
+    if (s) return s;
+  } catch (e) {
+    if (e.code !== 'ENOENT') {
+      try {
+        fs.renameSync(DATA_FILE, DATA_FILE + '.corrupt-' + Date.now());
+      } catch (_) { /* بی‌اهمیت */ }
+      console.error('⚠️  فایل داده قابل خواندن نبود؛ از فایل خراب نسخه پشتیبان گرفته شد و از صفر شروع می‌کنیم.');
+    }
+  }
+  return defaultState();
+}
+
+let saveTimer = null;
+let saveDirty = false;
+function scheduleSave() {
+  saveDirty = true;
+  if (saveTimer) return;
+  saveTimer = setTimeout(flushSave, 400);
+}
+function flushSave() {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  if (!saveDirty) return;
+  saveDirty = false;
+  const tmp = DATA_FILE + '.tmp';
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
+    fs.renameSync(tmp, DATA_FILE);
+  } catch (e) {
+    saveDirty = true;
+    console.error('⚠️  ذخیره داده ناموفق بود:', e.message);
+  }
+}
+function saveSyncBestEffort() {
+  try {
+    fs.writeFileSync(DATA_FILE + '.tmp', JSON.stringify(state, null, 2));
+    fs.renameSync(DATA_FILE + '.tmp', DATA_FILE);
+  } catch (_) { /* بی‌اهمیت */ }
+}
+
+process.on('SIGINT', () => { flushSave(); process.exit(0); });
+process.on('SIGTERM', () => { flushSave(); process.exit(0); });
+process.on('exit', () => { if (saveDirty || saveTimer) saveSyncBestEffort(); });
+process.on('uncaughtException', (e) => console.error('خطای پیش‌بینی‌نشده:', e && e.message));
+process.on('unhandledRejection', (e) => console.error('خطای promise:', e && (e.message || e)));
+
+/* ---------------- اعمال عملیات‌ها (Mutation) ---------------- */
+
+const OK = { ok: true };
+const err = (message) => ({ ok: false, error: message });
+
+function applyAction(person, action) {
+  const r = applyActionInner(person, action);
+  if (r.ok) {
+    state.rev += 1;
+    state.updatedAt = nowISO();
+    scheduleSave();
+  }
+  return r;
+}
+
+function applyActionInner(person, action) {
+  if (!action || typeof action.type !== 'string') return err('عملیات نامعتبر است');
+  const key = normPerson(person || '');
+  const t = action.type;
+
+  switch (t) {
+    /* --- تب ۱ و ۲ --- */
+    case 'setProject': {
+      if ('name' in action) state.project.name = asText(action.name, 120);
+      if ('generalNote' in action) state.project.generalNote = asText(action.generalNote, 5000);
+      if ('detailNote' in action) state.project.detailNote = asText(action.detailNote, 20000);
+      return OK;
+    }
+
+    /* --- تب ۳: اعضا --- */
+    case 'addMember': {
+      state.members.push({
+        id: uid(),
+        name: asText(action.name, 60).trim() || 'عضو جدید',
+        duties: asDuties(action.duties),
+      });
+      return OK;
+    }
+    case 'updateMember': {
+      const m = state.members.find((x) => x.id === action.id);
+      if (!m) return err('عضو پیدا نشد');
+      if ('name' in action) m.name = asText(action.name, 60).trim() || m.name;
+      if ('duties' in action) m.duties = asDuties(action.duties);
+      return OK;
+    }
+    case 'deleteMember': {
+      const i = state.members.findIndex((x) => x.id === action.id);
+      if (i >= 0) {
+        state.members.splice(i, 1);
+        for (const e of state.expenses) if (e.payerId === action.id) e.payerId = null;
+      }
+      return OK;
+    }
+
+    /* --- تب ۴: هزینه‌ها --- */
+    case 'addExpense': {
+      const title = asText(action.title, 120).trim();
+      if (!title) return err('عنوان خرید را بنویسید');
+      state.expenses.push({
+        id: uid(),
+        title,
+        amount: asAmount(action.amount),
+        payerId: idOrNull(action.payerId),
+        note: asText(action.note, 300),
+      });
+      return OK;
+    }
+    case 'updateExpense': {
+      const e = state.expenses.find((x) => x.id === action.id);
+      if (!e) return err('هزینه پیدا نشد');
+      if ('title' in action && asText(action.title, 120).trim()) e.title = asText(action.title, 120).trim();
+      if ('amount' in action) e.amount = asAmount(action.amount);
+      if ('payerId' in action) e.payerId = idOrNull(action.payerId);
+      if ('note' in action) e.note = asText(action.note, 300);
+      return OK;
+    }
+    case 'deleteExpense': {
+      const i = state.expenses.findIndex((x) => x.id === action.id);
+      if (i >= 0) state.expenses.splice(i, 1);
+      return OK;
+    }
+
+    /* --- تب ۶: مراحل --- */
+    case 'addStage': {
+      state.stages.push({
+        id: uid(),
+        title: asText(action.title, 120).trim() || 'مرحله جدید',
+        detail: asText(action.detail, 1000),
+        done: false,
+      });
+      return OK;
+    }
+    case 'updateStage': {
+      const s = state.stages.find((x) => x.id === action.id);
+      if (!s) return err('مرحله پیدا نشد');
+      if ('title' in action && asText(action.title, 120).trim()) s.title = asText(action.title, 120).trim();
+      if ('detail' in action) s.detail = asText(action.detail, 1000);
+      return OK;
+    }
+    case 'toggleStage': {
+      const s = state.stages.find((x) => x.id === action.id);
+      if (!s) return err('مرحله پیدا نشد');
+      s.done = !s.done;
+      return OK;
+    }
+    case 'deleteStage': {
+      const i = state.stages.findIndex((x) => x.id === action.id);
+      if (i >= 0) state.stages.splice(i, 1);
+      return OK;
+    }
+    case 'moveStage': {
+      const i = state.stages.findIndex((x) => x.id === action.id);
+      const j = i + (action.dir === -1 ? -1 : 1);
+      if (i < 0 || j < 0 || j >= state.stages.length) return OK;
+      const [row] = state.stages.splice(i, 1);
+      state.stages.splice(j, 0, row);
+      return OK;
+    }
+
+    /* --- تب‌های اضافه --- */
+    case 'addTab': {
+      state.customTabs.push({
+        id: uid(),
+        title: asText(action.title, 60).trim() || 'برگه جدید',
+        items: [],
+      });
+      return OK;
+    }
+    case 'renameTab': {
+      const tb = state.customTabs.find((x) => x.id === action.id);
+      if (!tb) return err('برگه پیدا نشد');
+      const title = asText(action.title, 60).trim();
+      if (title) tb.title = title;
+      return OK;
+    }
+    case 'deleteTab': {
+      const i = state.customTabs.findIndex((x) => x.id === action.id);
+      if (i >= 0) state.customTabs.splice(i, 1);
+      return OK;
+    }
+    case 'addItem': {
+      const tb = state.customTabs.find((x) => x.id === action.tabId);
+      if (!tb) return err('برگه پیدا نشد');
+      const text = asText(action.text, 300).trim();
+      if (!text) return err('متن خالی است');
+      tb.items.push({ id: uid(), text, done: false });
+      return OK;
+    }
+    case 'updateItem': {
+      const tb = state.customTabs.find((x) => x.id === action.tabId);
+      const it = tb && tb.items.find((x) => x.id === action.id);
+      if (!it) return err('مورد پیدا نشد');
+      const text = asText(action.text, 300).trim();
+      if (text) it.text = text;
+      return OK;
+    }
+    case 'toggleItem': {
+      const tb = state.customTabs.find((x) => x.id === action.tabId);
+      const it = tb && tb.items.find((x) => x.id === action.id);
+      if (!it) return err('مورد پیدا نشد');
+      it.done = !it.done;
+      return OK;
+    }
+    case 'deleteItem': {
+      const tb = state.customTabs.find((x) => x.id === action.tabId);
+      if (!tb) return err('برگه پیدا نشد');
+      const i = tb.items.findIndex((x) => x.id === action.id);
+      if (i >= 0) tb.items.splice(i, 1);
+      return OK;
+    }
+
+    /* --- تب ۷: شخصی (فقط برای خود شخص) --- */
+    case 'addPersonal': {
+      if (!key) return err('ابتدا نام خود را انتخاب کنید');
+      const text = asText(action.text, 300).trim();
+      if (!text) return err('متن خالی است');
+      if (!Array.isArray(state.personal[key])) state.personal[key] = [];
+      state.personal[key].push({ id: uid(), text, done: false });
+      return OK;
+    }
+    case 'updatePersonal': {
+      if (!key) return err('ابتدا نام خود را انتخاب کنید');
+      const list = state.personal[key] || [];
+      const it = list.find((x) => x.id === action.id);
+      if (!it) return err('مورد پیدا نشد');
+      const text = asText(action.text, 300).trim();
+      if (text) it.text = text;
+      return OK;
+    }
+    case 'togglePersonal': {
+      if (!key) return err('ابتدا نام خود را انتخاب کنید');
+      const list = state.personal[key] || [];
+      const it = list.find((x) => x.id === action.id);
+      if (!it) return err('مورد پیدا نشد');
+      it.done = !it.done;
+      return OK;
+    }
+    case 'deletePersonal': {
+      if (!key) return err('ابتدا نام خود را انتخاب کنید');
+      const list = state.personal[key] || [];
+      const i = list.findIndex((x) => x.id === action.id);
+      if (i >= 0) list.splice(i, 1);
+      return OK;
+    }
+
+    /* --- بازیابی از پشتیبان --- */
+    case 'importState': {
+      const s = sanitizeState(action.state);
+      if (!s) return err('ساختار داده نامعتبر است');
+      s.rev = state.rev + 1;
+      s.updatedAt = nowISO();
+      state = s;
+      return OK;
+    }
+
+    default:
+      return err('عملیات ناشناخته: ' + t);
+  }
+}
+
+/* ---------------- خروجی عمومی برای هر شخص ---------------- */
+
+// داده «عمومی» برای همه ارسال می‌شود؛ داده «شخصی» فقط به صاحبش می‌رسد.
+function publicStateFor(person) {
+  const key = normPerson(person || '');
+  const mine = key && Array.isArray(state.personal[key]) ? state.personal[key] : [];
+  return {
+    project: state.project,
+    members: state.members,
+    expenses: state.expenses,
+    stages: state.stages,
+    customTabs: state.customTabs,
+    personal: mine.length ? { [key]: mine } : {},
+  };
+}
+
+/* ---------------- WebSocket (پیاده‌سازی سبک، بدون کتابخانه) ---------------- */
+
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const WS_MAX_PAYLOAD = 2 * 1024 * 1024; // ۲ مگابایت
+const wsClients = new Set();
+
+function wsSend(client, opcode, payload) {
+  if (!wsClients.has(client)) return;
+  const data = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
+  const len = data.length;
+  let header;
+  if (len < 126) {
+    header = Buffer.allocUnsafe(2);
+    header[0] = 0x80 | opcode;
+    header[1] = len;
+  } else if (len < 65536) {
+    header = Buffer.allocUnsafe(4);
+    header[0] = 0x80 | opcode;
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.allocUnsafe(10);
+    header[0] = 0x80 | opcode;
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(len), 2);
+  }
+  try { client.socket.write(Buffer.concat([header, data])); } catch (_) { /* بی‌اهمیت */ }
+}
+function wsSendJson(client, obj) {
+  wsSend(client, 0x1, JSON.stringify(obj));
+}
+function wsClose(client, code) {
+  const b = Buffer.allocUnsafe(2);
+  b.writeUInt16BE(code || 1000, 0);
+  wsSend(client, 0x8, b);
+  wsClients.delete(client);
+  try { client.socket.end(); } catch (_) { /* بی‌اهمیت */ }
+}
+
+function handleUpgrade(req, socket) {
+  const url = (req.url || '').split('?')[0];
+  const wsKey = req.headers['sec-websocket-key'];
+  const ok =
+    url === '/_ws' &&
+    (req.headers.upgrade || '').toLowerCase() === 'websocket' &&
+    typeof wsKey === 'string' && wsKey.length > 0 &&
+    req.headers['sec-websocket-version'] === '13';
+  if (!ok) {
+    socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+  const accept = crypto.createHash('sha1').update(wsKey + WS_GUID).digest('base64');
+  socket.write(
+    'HTTP/1.1 101 Switching Protocols\r\n' +
+    'Upgrade: websocket\r\n' +
+    'Connection: Upgrade\r\n' +
+    'Sec-WebSocket-Accept: ' + accept + '\r\n\r\n'
+  );
+  socket.setNoDelay(true);
+
+  const client = { socket, buf: Buffer.alloc(0), frags: null, fragOp: 0, alive: true, person: '' };
+  wsClients.add(client);
+
+  const cleanup = () => {
+    if (!wsClients.delete(client)) return;
+    try { socket.destroy(); } catch (_) { /* بی‌اهمیت */ }
+    if (client.person) console.log('[-] ' + client.person + ' قطع شد');
+    broadcastPresence();
+  };
+
+  socket.on('data', (chunk) => {
+    client.buf = client.buf.length ? Buffer.concat([client.buf, chunk]) : chunk;
+    try { drainFrames(client, cleanup); } catch (_) { cleanup(); }
+  });
+  socket.on('close', cleanup);
+  socket.on('error', cleanup);
+  socket.on('end', cleanup);
+}
+
+function drainFrames(client, cleanup) {
+  for (;;) {
+    const buf = client.buf;
+    if (buf.length < 2) return;
+    const b0 = buf[0];
+    const b1 = buf[1];
+    const fin = (b0 & 0x80) !== 0;
+    const opcode = b0 & 0x0f;
+    const masked = (b1 & 0x80) !== 0;
+    let len = b1 & 0x7f;
+    let off = 2;
+    if (len === 126) {
+      if (buf.length < 4) return;
+      len = buf.readUInt16BE(2);
+      off = 4;
+    } else if (len === 127) {
+      if (buf.length < 10) return;
+      const big = buf.readBigUInt64BE(2);
+      if (big > BigInt(WS_MAX_PAYLOAD)) { wsClose(client, 1009); return; }
+      len = Number(big);
+      off = 10;
+    }
+    if (len > WS_MAX_PAYLOAD) { wsClose(client, 1009); return; }
+    const maskOff = off;
+    if (masked) off += 4;
+    if (buf.length < off + len) return;
+    const payload = Buffer.from(buf.subarray(off, off + len)); // کپی برای امنیت و unmask
+    if (masked) {
+      for (let i = 0; i < payload.length; i++) payload[i] ^= buf[maskOff + (i & 3)];
+    }
+    client.buf = buf.subarray(off + len);
+
+    if (opcode === 0x8) { wsClose(client, 1000); return; }              // close
+    if (opcode === 0x9) { client.alive = true; wsSend(client, 0xA, payload); continue; } // ping → pong
+    if (opcode === 0xA) { client.alive = true; continue; }               // pong
+
+    if (opcode === 0x1 || opcode === 0x2 || opcode === 0x0) {
+      if (!masked) { wsClose(client, 1002); return; } // فریم کلاینت باید ماسک باشد
+      if (opcode !== 0x0) {
+        if (fin) {
+          if (opcode === 0x1) deliverText(client, payload.toString('utf8'));
+          continue;
+        }
+        client.frags = [payload];
+        client.fragOp = opcode;
+        continue;
+      }
+      if (!client.frags) continue; // ادامه بدون شروع
+      client.frags.push(payload);
+      if (fin) {
+        const whole = Buffer.concat(client.frags);
+        const op = client.fragOp;
+        client.frags = null;
+        client.fragOp = 0;
+        if (op === 0x1) deliverText(client, whole.toString('utf8'));
+      }
+      continue;
+    }
+    wsClose(client, 1002); // opcode ناشناخته
+    return;
+  }
+}
+
+function deliverText(client, str) {
+  let msg;
+  try { msg = JSON.parse(str); } catch (_) { return; }
+  if (!msg || typeof msg !== 'object') return;
+
+  if (msg.type === 'hello') {
+    client.person = normPerson(asText(msg.person, 60));
+    wsSendJson(client, { type: 'init', rev: state.rev, state: publicStateFor(client.person), online: onlineList() });
+    broadcastPresence();
+    if (client.person) console.log('[+] ' + client.person + ' وصل شد');
+    return;
+  }
+  if (msg.type === 'action') {
+    const r = applyAction(client.person, msg.action);
+    if (r.ok) {
+      broadcastState();
+      wsSendJson(client, { type: 'ack', ok: true, rev: state.rev });
+    } else {
+      wsSendJson(client, { type: 'ack', ok: false, error: r.error });
+    }
+  }
+}
+
+function onlineList() {
+  const seen = new Set();
+  for (const c of wsClients) if (c.person) seen.add(c.person);
+  return Array.from(seen);
+}
+function broadcastPresence() {
+  const online = onlineList();
+  for (const c of wsClients) wsSendJson(c, { type: 'presence', online });
+}
+function broadcastState() {
+  for (const c of wsClients) {
+    wsSendJson(c, { type: 'state', rev: state.rev, state: publicStateFor(c.person), online: onlineList() });
+  }
+}
+
+// نگه‌داشتن اتصال‌های مرده را می‌بوسد (ping/pong)
+setInterval(() => {
+  for (const c of Array.from(wsClients)) {
+    if (!c.alive) {
+      wsClients.delete(c);
+      try { c.socket.destroy(); } catch (_) { /* بی‌اهمیت */ }
+      continue;
+    }
+    c.alive = false;
+    wsSend(c, 0x9, Buffer.alloc(0));
+  }
+}, 25000).unref();
+
+/* ---------------- HTTP ---------------- */
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+function json(res, obj, code) {
+  const buf = Buffer.from(JSON.stringify(obj), 'utf8');
+  res.writeHead(code || 200, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': buf.length,
+    'x-content-type-options': 'nosniff',
+  });
+  res.end(buf);
+}
+
+function readBody(req, cb, limit) {
+  const chunks = [];
+  let size = 0;
+  req.on('data', (c) => {
+    size += c.length;
+    if (size > (limit || 8 * 1024 * 1024)) { req.destroy(); return; }
+    chunks.push(c);
+  });
+  req.on('end', () => cb(Buffer.concat(chunks)));
+  req.on('error', () => cb(Buffer.alloc(0)));
+}
+
+function serveStatic(req, res, pathname) {
+  let p;
+  try { p = decodeURIComponent(pathname); } catch (_) { p = '/'; }
+  if (p === '/' || p === '') p = '/index.html';
+  const file = path.normalize(path.join(PUBLIC_DIR, p));
+  if (!file.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
+    return;
+  }
+  fs.readFile(file, (e, buf) => {
+    if (e) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('404 — پیدا نشد');
+      return;
+    }
+    const ext = path.extname(file).toLowerCase();
+    const headers = {
+      'content-type': MIME[ext] || 'application/octet-stream',
+      'x-content-type-options': 'nosniff',
+    };
+    if (ext === '.html' || ext === '.webmanifest' || (ext === '.js' && p === '/sw.js')) {
+      headers['cache-control'] = 'no-cache';
+    } else if (p.startsWith('/fonts/') || p.startsWith('/icons/')) {
+      headers['cache-control'] = 'public, max-age=31536000, immutable';
+    } else {
+      headers['cache-control'] = 'no-cache';
+    }
+    res.writeHead(200, headers);
+    if (req.method === 'HEAD') res.end();
+    else res.end(buf);
+  });
+}
+
+function handleHttp(req, res) {
+  const u = new URL(req.url, 'http://localhost');
+  const p = u.pathname;
+
+  if (p === '/api/health') {
+    return json(res, { ok: true, rev: state.rev, online: onlineList().length });
+  }
+  if (p === '/api/state') {
+    const person = u.searchParams.get('person') || '';
+    const rev = Number(u.searchParams.get('rev') || 0);
+    if (rev && rev === state.rev) return json(res, { unchanged: true, rev: state.rev });
+    return json(res, { rev: state.rev, state: publicStateFor(person), online: onlineList() });
+  }
+  if (p === '/api/action' && req.method === 'POST') {
+    return readBody(req, (buf) => {
+      let body;
+      try { body = JSON.parse(buf.toString('utf8') || '{}'); } catch (_) { body = null; }
+      if (!body || typeof body !== 'object') return json(res, { ok: false, error: 'درخواست نامعتبر' }, 400);
+      const person = normPerson(asText(body.person, 60));
+      const r = applyAction(person, body.action);
+      if (r.ok) {
+        broadcastState();
+        return json(res, { ok: true, rev: state.rev });
+      }
+      return json(res, { ok: false, error: r.error }, 400);
+    });
+  }
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    return serveStatic(req, res, p);
+  }
+  res.writeHead(405, { 'content-type': 'text/plain; charset=utf-8' });
+  res.end('Method Not Allowed');
+}
+
+/* ---------------- شروع ---------------- */
+
+const server = http.createServer((req, res) => {
+  try { handleHttp(req, res); } catch (e) {
+    try { json(res, { error: 'خطای داخلی سرور' }, 500); } catch (_) { /* بی‌اهمیت */ }
+  }
+});
+server.on('upgrade', handleUpgrade);
+server.on('error', (e) => {
+  if (e && e.code === 'EADDRINUSE') {
+    console.error('❌ پورت ' + PORT + ' اشغال است. برنامه دیگری روی همین پورت اجراست.');
+    console.error('   می‌توانید پورت دیگر بدهید:  node server.js --port 9000');
+    process.exit(1);
+  }
+  throw e;
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log('');
+  console.log('✅ سرور «مدیریت پروژه» اجرا شد');
+  console.log('');
+  console.log('   روی همین دستگاه:        http://localhost:' + PORT);
+  const ips = [];
+  const nets = os.networkInterfaces();
+  for (const list of Object.values(nets)) {
+    for (const ni of list || []) {
+      if (ni.family === 'IPv4' && !ni.internal) ips.push(ni.address);
+    }
+  }
+  for (const ip of ips) {
+    console.log('   روی بقیه دستگاه‌ها:      http://' + ip + ':' + PORT);
+  }
+  if (!ips.length) console.log('   ⚠️ هیچ کارت شبکه‌ای پیدا نشد؛ بعد از اتصال به شبکه، برنامه را دوباره اجرا کنید.');
+  console.log('');
+  console.log('   همه دستگاه‌ها باید به همان شبکه / هات‌اسپات وصل باشند.');
+  console.log('   این پنجره را باز نگه دارید (بستنش = خاموش‌شدن سرور).');
+  console.log('   داده‌ها در فایل زیر ذخیره می‌شود:');
+  console.log('   ' + DATA_FILE);
+  console.log('');
+});
+
+// اگر IP بعد از اجرای سرور عوض شد (مثلا هات‌اسپات تازه وصل شده)، دوباره چاپ می‌کنیم
+setInterval(() => {
+  const ips = [];
+  const nets = os.networkInterfaces();
+  for (const list of Object.values(nets)) {
+    for (const ni of list || []) {
+      if (ni.family === 'IPv4' && !ni.internal) ips.push(ni.address);
+    }
+  }
+  console.log('[شبکه] آدرس‌های فعال: ' + (ips.length ? ips.map((ip) => 'http://' + ip + ':' + PORT).join('  |  ') : '—'));
+}, 60000).unref();

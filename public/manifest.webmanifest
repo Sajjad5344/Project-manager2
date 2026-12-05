@@ -1,0 +1,17 @@
+{
+  "name": "مدیریت پروژه تیمی",
+  "short_name": "مدیر پروژه",
+  "description": "مدیریت پروژه تیمی با هم‌گام‌سازی زنده روی شبکه داخلی",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "dir": "rtl",
+  "lang": "fa",
+  "background_color": "#f1f3fb",
+  "theme_color": "#4f46e5",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
