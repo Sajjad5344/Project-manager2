@@ -20,7 +20,19 @@ const crypto = require('crypto');
 
 /* ---------------- تنظیمات ---------------- */
 
-const ROOT = __dirname;
+// حالت SEA (Single Executable Application): وقتی کل سرور داخل یک فایل اجرایی تکی بسته شده
+// (مثل project-manager.exe)، فایل‌های رابط کاربری از داخل خود فایل اجرایی خوانده می‌شوند
+// و داده‌ها کنار همان فایل ذخیره می‌شود.
+let SEA = null;
+let ROOT = __dirname;
+try {
+  const sea = require('node:sea');
+  if (sea.isSea()) {
+    SEA = sea;
+    ROOT = path.dirname(process.execPath);
+  }
+} catch (_) { /* نسخه‌های قدیمی Node ماژول node:sea ندارند */ }
+
 const PUBLIC_DIR = path.join(ROOT, 'public');
 
 function argVal(name) {
@@ -676,6 +688,34 @@ function serveStatic(req, res, pathname) {
   let p;
   try { p = decodeURIComponent(pathname); } catch (_) { p = '/'; }
   if (p === '/' || p === '') p = '/index.html';
+
+  // حالت تک‌فایل اجرایی: فایل‌های UI از داخل خود exe خوانده می‌شوند
+  if (SEA) {
+    const key = p.replace(/^\/+/, '');
+    if (!key || key.includes('..') || key.includes('\\')) {
+      res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden');
+      return;
+    }
+    let buf = null;
+    try { buf = Buffer.from(SEA.getRawAsset(key)); } catch (_) { /* asset موجود نیست */ }
+    if (!buf) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('404 — پیدا نشد');
+      return;
+    }
+    const ext = path.extname(key).toLowerCase();
+    const immutable = !(ext === '.html' || ext === '.webmanifest' || key === 'sw.js');
+    res.writeHead(200, {
+      'content-type': MIME[ext] || 'application/octet-stream',
+      'x-content-type-options': 'nosniff',
+      'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+    });
+    if (req.method === 'HEAD') res.end();
+    else res.end(buf);
+    return;
+  }
+
   const file = path.normalize(path.join(PUBLIC_DIR, p));
   if (!file.startsWith(PUBLIC_DIR)) {
     res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });

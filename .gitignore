@@ -1,5 +1,7 @@
 node_modules/
 dist/
+sea-prep.blob
+project-manager.exe
 data.json
 data.json.tmp
 data.json.corrupt-*

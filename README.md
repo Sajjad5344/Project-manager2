@@ -34,7 +34,22 @@
 
 ## ⬇️ دانلود نسخه آماده
 
-بسته‌های آماده برای **ویندوز، اوبونتو و اندروید (Termux)** در بخش [**Releases**](https://github.com/Sajjad5344/Project-manager2/releases) قرار دارند — فایل مربوط به سیستم‌تان را دانلود کنید، باز کنید و طبق راهنمای بالا اجرا کنید.
+### فایل‌های نصبی بومی — نسخه ۱.۱.۰ (پیشنهادی)
+
+| پلتفرم | فایل | توضیح |
+|---|---|---|
+| 🪟 ویندوز | `project-manager-v*-windows.exe` | **تک‌فایل مستقل** — نیازی به نصب Node.js ندارد؛ کافیست اجرا کنید |
+| 🐧 اوبونتو/دبیان | `project-manager_*_all.deb` | نصب با `sudo apt install ./project-manager_*_all.deb` و اجرا با فرمان `project-manager` |
+| 🐧 لینوکس | `Project-Manager-*-x86_64.AppImage` | خودکفا و قابل‌حمل؛ Node.js را همراه خودش می‌برد |
+| 📱 اندروید | `project-manager-v*-android.apk` | نصب روی گوشی؛ آدرس میزبان را وارد می‌کنید و مثل اپ باز می‌شود |
+
+همه در بخش [**Releases**](https://github.com/Sajjad5344/Project-manager2/releases/latest) — نسخه ۱.۱.۰.
+
+> راهنمای نصب هر فایل داخل [صفحه Releases](https://github.com/Sajjad5344/Project-manager2/releases/latest) آمده است. توجه: exe ویندوز امضای دیجیتال ندارد؛ اگر پیام محافظت ویندوز دیدید «More info → Run anyway» بزنید.
+
+### بسته‌های وب — نسخه ۱.۰.۰
+
+سبک‌ترین حالت (~۴۳۰ کیلوبایت؛ فقط Node.js لازم دارد) برای [**Releases**](https://github.com/Sajjad5344/Project-manager2/releases/tag/v1.0.0): فایل مربوط به سیستم‌تان را دانلود، باز و اجرا کنید.
 
 ---
 
@@ -130,13 +145,17 @@ node server.js --port 9000
 - فایروال پورت ۸۷۸۷ را باز کرده باشد.
 - اگر میزبان خواب/قفل شود ممکن است قطع شود؛ گوشی میزبان را با Termux + wake lock نگه دارید.
 
-## 🧪 تست
+## 🧪 تست و ساخت بسته‌ها
 
 ```bash
-npm test        # یا: node tests/protocol.test.js
+npm test                      # تست‌های خودکار سرور
+./scripts/package.sh          # بسته‌های وب (zip/tar.gz)
+./scripts/build-deb.sh        # بسته اوبونتو
+./scripts/build-appimage.sh   # AppImage
+./scripts/build-apk.sh        # APK اندروید (نیازمند Android SDK + JDK 17)
 ```
 
-یک سرور موقت بالا می‌آید و هندشیک WebSocket، فریم‌های تکه‌تکه، ping/pong، هم‌گام‌سازی دو کلاینت، حریم خصوصی تب شخصی، فالبک HTTP و ذخیره‌سازی همه تست می‌شود.
+فایل‌های نصبی بومی (exe، deb، AppImage، apk) به‌صورت خودکار با **GitHub Actions** (`.github/workflows/build-release.yml`) با پوش تگ `v*` ساخته و به Releases پیوست می‌شوند. ساخت exe تک‌فایل با Node SEA انجام می‌شود: `node --experimental-sea-config sea-config.json` و سپس تزریق blob با postject.
 
 ## 📁 ساختار
 

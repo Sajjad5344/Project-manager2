@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>مدیریت پروژه</title>
+  <meta name="theme-color" content="#4f46e5">
+  <style>
+    @font-face { font-family: 'Vazirmatn'; src: local('Vazirmatn'), local('Vazir'); }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh;
+      font-family: 'Vazirmatn', Vazir, Tahoma, sans-serif;
+      background: linear-gradient(160deg, #4f46e5, #7c3aed 60%, #4f46e5);
+      color: #fff;
+      display: flex; align-items: center; justify-content: center;
+      padding: 20px;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .card {
+      width: 100%; max-width: 380px;
+      background: rgba(255,255,255,.97);
+      color: #1c2333;
+      border-radius: 24px;
+      padding: 26px 22px;
+      box-shadow: 0 24px 60px rgba(0,0,0,.35);
+      text-align: center;
+    }
+    .logo {
+      width: 76px; height: 76px; border-radius: 22px;
+      background: linear-gradient(130deg, #4f46e5, #7c3aed);
+      display: grid; place-items: center;
+      margin: 0 auto 14px;
+      box-shadow: 0 10px 26px rgba(79,70,229,.4);
+    }
+    .logo svg { width: 40px; height: 40px; }
+    h1 { font-size: 19px; margin: 0 0 6px; }
+    p.sub { font-size: 13px; color: #6a7590; margin: 0 0 18px; line-height: 1.9; }
+    label { display: block; text-align: right; font-size: 12.5px; font-weight: 700; color: #6a7590; margin-bottom: 6px; }
+    .row { display: flex; gap: 8px; }
+    input {
+      flex: 1; min-width: 0;
+      padding: 12px 14px; font: inherit; font-size: 15px;
+      border: 2px solid #e0e4f2; border-radius: 14px;
+      outline: none; background: #fff; color: #1c2333;
+      direction: ltr; text-align: left;
+    }
+    input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79,70,229,.15); }
+    button {
+      width: 100%; margin-top: 14px;
+      padding: 13px; font: inherit; font-size: 15px; font-weight: 800;
+      background: linear-gradient(130deg, #4f46e5, #7c3aed);
+      color: #fff; border: 0; border-radius: 14px; cursor: pointer;
+      box-shadow: 0 8px 20px rgba(79,70,229,.35);
+    }
+    button:active { transform: scale(.98); }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 14px; }
+    .chip {
+      background: #eceefe; color: #4f46e5; border: 0; border-radius: 999px;
+      padding: 6px 14px; font-size: 12.5px; font-weight: 700; cursor: pointer;
+      box-shadow: none; margin: 0; width: auto;
+    }
+    .hint { font-size: 12px; color: #6a7590; line-height: 1.9; margin-top: 16px; text-align: right; }
+    .hint b { color: #4f46e5; }
+    .err { color: #dc2626; font-size: 12.5px; margin-top: 10px; display: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7.5h6M9 11.5h6M9 15.5h4"/>
+      </svg>
+    </div>
+    <h1>مدیریت پروژه تیمی</h1>
+    <p class="sub">آدرس کامپیوترِ میزبان را وارد کنید<br>(همان آدرسی که هنگام اجرای برنامه روی میزبان چاپ می‌شود)</p>
+
+    <label for="host">آدرس سرور — مثلا ۱۹۲.۱۶۸.۴۳.۱۰:۸۷۸۷</label>
+    <div class="row">
+      <input id="host" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="192.168.x.x:8787">
+    </div>
+    <div class="err" id="err">آدرس معتبر نیست؛ فقط شماره IP یا نام میزبان و اختیارا پورت بنویسید.</div>
+    <button id="go">اتصال</button>
+
+    <div class="chips" id="chips"></div>
+
+    <div class="hint">
+      <b>نکته‌ها:</b><br>
+      • گوشی و میزبان باید به یک هات‌اسپات/وای‌فای وصل باشند.<br>
+      • پورت پیش‌فرض <b>8787</b> است.<br>
+      • اگر بارگذاری نشد، با دکمه برگشت گوشی به این صفحه برگردید و آدرس را چک کنید — آخرین آدرس‌ها همین پایین ذخیره می‌شوند.
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var input = document.getElementById('host');
+      var err = document.getElementById('err');
+      var chips = document.getElementById('chips');
+      var KEY = 'pm.hosts';
+      var hosts = [];
+      try { hosts = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) { hosts = []; }
+
+      function renderChips() {
+        chips.innerHTML = '';
+        hosts.slice(0, 6).forEach(function (h) {
+          var b = document.createElement('button');
+          b.className = 'chip';
+          b.textContent = h;
+          b.onclick = function () { input.value = h; go(); };
+          chips.appendChild(b);
+        });
+      }
+
+      function remember(h) {
+        hosts = [h].concat(hosts.filter(function (x) { return x !== h; })).slice(0, 6);
+        try { localStorage.setItem(KEY, JSON.stringify(hosts)); } catch (e) { /* بی‌اهمیت */ }
+        renderChips();
+      }
+
+      function go() {
+        var raw = input.value.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+        if (!/^[\w.-]+(:\d{1,5})?$/.test(raw)) { err.style.display = 'block'; return; }
+        if (!/:\d{1,5}$/.test(raw)) raw = raw + ':8787';
+        err.style.display = 'none';
+        remember(raw);
+        // با location.assign می‌مانیم تا با دکمه برگشت گوشی به همین صفحه برگردیم
+        window.location.assign('http://' + raw + '/');
+      }
+
+      document.getElementById('go').addEventListener('click', go);
+      input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+
+      if (hosts.length) input.value = hosts[0];
+      renderChips();
+      if (window.cordova) document.addEventListener('deviceready', function () {}, false);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+<?xml version='1.0' encoding='utf-8'?>
+<widget id="app.projectmanager.team" version="1.1.0" xmlns="http://www.w3.org/ns/widgets" xmlns:cdv="http://cordova.apache.org/ns/1.0">
+    <name>مدیریت پروژه</name>
+    <description>
+        مدیریت پروژه تیمی با هم‌گام‌سازی زنده روی شبکه داخلی
+    </description>
+    <author email="Sajjad5344@users.noreply.github.com" href="https://github.com/Sajjad5344/Project-manager2">
+        Sajjad
+    </author>
+
+    <content src="index.html" />
+
+    <!-- بارگذاری رابط کاربری از سرور روی شبکه داخلی -->
+    <access origin="*" />
+    <allow-navigation href="http://*/*" />
+    <allow-navigation href="https://*/*" />
+    <allow-intent href="http://*/*" />
+    <allow-intent href="https://*/*" />
+
+    <preference name="Orientation" value="default" />
+    <preference name="BackgroundColor" value="0xff4f46e5" />
+
+    <platform name="android">
+        <preference name="AndroidWindowSplashScreenBackground" value="#4f46e5" />
+        <icon src="res/icon.png" />
+        <allow-intent href="market:*" />
+    </platform>
+</widget>

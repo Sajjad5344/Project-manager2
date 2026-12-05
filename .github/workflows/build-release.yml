@@ -1,0 +1,128 @@
+name: Build native installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows-exe:
+    name: ویندوز (exe تک‌فایل)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: ساخت exe تک‌فایل با Node SEA
+        shell: pwsh
+        run: |
+          node --experimental-sea-config sea-config.json
+          $node = (Get-Command node).Source
+          Copy-Item $node project-manager.exe
+          npx --yes postject project-manager.exe NODE_SEA_BLOB sea-prep.blob --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2
+
+      - name: تست صحت exe
+        shell: pwsh
+        run: |
+          $v = (node -p "require('./package.json').version").Trim()
+          $data = Join-Path $env:RUNNER_TEMP 'pm-data.json'
+          $p = Start-Process -FilePath .\project-manager.exe -ArgumentList '--port','8899','--data',$data -PassThru -WindowStyle Hidden
+          $ok = $false
+          foreach ($i in 1..10) {
+            Start-Sleep -Seconds 1
+            try {
+              $h = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8899/api/health
+              if ($h.StatusCode -eq 200) { $ok = $true; break }
+            } catch { }
+          }
+          if (-not $ok) { throw 'سرور exe بالا نیامد' }
+          $idx = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8899/
+          if (-not $idx.Content.Contains('مدیریت پروژه')) { throw 'محتوای index ناقص است' }
+          $css = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8899/styles.css
+          if ($css.StatusCode -ne 200) { throw 'css از داخل exe سرو نشد' }
+          $ico = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8899/icons/icon-192.png
+          if ($ico.StatusCode -ne 200) { throw 'آیکون از داخل exe سرو نشد' }
+          Stop-Process -Id $p.Id -Force
+          Move-Item project-manager.exe "project-manager-v$v-windows.exe"
+          Write-Host "exe OK: project-manager-v$v-windows.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: project-manager-v*-windows.exe
+          if-no-files-found: error
+
+  linux-packages:
+    name: اوبونتو (deb + AppImage) و اندروید (apk)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: ساخت بسته deb
+        run: |
+          chmod +x scripts/build-deb.sh
+          ./scripts/build-deb.sh
+
+      - name: ساخت AppImage
+        run: |
+          chmod +x scripts/build-appimage.sh
+          ./scripts/build-appimage.sh
+
+      - name: آماده‌سازی Java 17 برای اندروید
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: ساخت APK اندروید
+        run: |
+          chmod +x scripts/build-apk.sh
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          ./scripts/build-apk.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-android-packages
+          path: |
+            dist/*.deb
+            dist/*.AppImage
+            dist/*.apk
+          if-no-files-found: error
+
+  release:
+    name: انتشار در Releases
+    needs: [windows-exe, linux-packages]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: پیوست فایل‌ها به Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          ls -lh artifacts/
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "→ بسته‌ها به Release موجود اضافه می‌شوند"
+            gh release upload "$TAG" artifacts/* --clobber
+          else
+            echo "→ Release جدید ساخته می‌شود"
+            gh release create "$TAG" artifacts/* \
+              --title "مدیریت پروژه تیمی — نسخه $VERSION" \
+              --notes-file .github/release-notes-native.md
+          fi
+          gh release view "$TAG"
